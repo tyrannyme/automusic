@@ -31,9 +31,12 @@ Their packs also hold a `CREDITS` file, and a `manifest.json` that names the ori
 
 Use the name in the first column as the instrument, for example `song.part("Keys", "amber-tines")`. Who made each recording and where it came from stand in its pack.
 
+More are still being uploaded. If you pick an instrument whose recordings aren't online yet, Automusic says so.
+
 | Instrument | Recording | Maker | Licence |
 | --- | --- | --- | --- |
 | 272-merry-orks | 272 Merry Orks | Karoryfer Samples | CC0-1.0 |
+| aliexpress-erhu | AliExpress Erhu | Karoryfer Samples | CC0-1.0 |
 | amber-tines | Amber Tines |  | CC0-1.0 |
 | black-lodge-metal | Black Lodge Metal | Black Lodge Games, LLC | CC0-1.0 |
 | body-percussion | Body Percussion | D. Smolken | CC0-1.0 |
@@ -96,6 +99,7 @@ Use the name in the first column as the instrument, for example `song.part("Keys
 | freepats-world-percussion | World Percussion | FreePats and Versilian Studios | CC0-1.0 |
 | freepats-xylophone | Xylophone | Versilian Studios & FreePats | CC0-1.0 |
 | ganjo | Ganjo | itsclipping | CC0-1.0 |
+| gogodze-phu-vol-i | Gogodze Phu Vol I | Karoryfer Samples | CC0-1.0 |
 | jrhodes-gm | Rhodes Mark I · Stage 73 | Jeff Learman | CC0-1.0 |
 | jsteel | Trinidad · Tenor Steel Pan | Jeff Learman | CC0-1.0 |
 | mustel | Mustel Celesta | Neil Bickford, Patrick Gardner, Grant Huang and Samuel Neubuerger | CC0-1.0 |
