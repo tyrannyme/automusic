@@ -1,0 +1,32 @@
+{
+ "upright-bass": {"gain": 1.05, "release": 0.1, "sustain": false, "pitched": true, "samples": [
+   {"file": "34-1.ogg", "midi": 34, "vel": 0.5, "tune": 3.25},
+   {"file": "34-2.ogg", "midi": 34, "vel": 0.5, "tune": 4.0},
+   {"file": "45-1.ogg", "midi": 45, "vel": 0.5, "tune": 37.0},
+   {"file": "45-2.ogg", "midi": 45, "vel": 0.5, "tune": 29.25},
+   {"file": "59-1.ogg", "midi": 59, "vel": 0.5, "tune": -11.75},
+   {"file": "59-2.ogg", "midi": 59, "vel": 0.5, "tune": 0.0},
+   {"file": "49-1.ogg", "midi": 49, "vel": 0.5, "tune": 4.25},
+   {"file": "49-2.ogg", "midi": 49, "vel": 0.5, "tune": 7.75},
+   {"file": "36-1.ogg", "midi": 36, "vel": 0.5, "tune": 11.5},
+   {"file": "36-2.ogg", "midi": 36, "vel": 0.5, "tune": 12.25},
+   {"file": "38-1.ogg", "midi": 38, "vel": 0.5, "tune": 9.25},
+   {"file": "38-2.ogg", "midi": 38, "vel": 0.5, "tune": 3.25},
+   {"file": "28-1.ogg", "midi": 28, "vel": 0.5, "tune": -2.0},
+   {"file": "28-2.ogg", "midi": 28, "vel": 0.5, "tune": -3.25},
+   {"file": "40-1.ogg", "midi": 40, "vel": 0.5, "tune": -8.5},
+   {"file": "40-2.ogg", "midi": 40, "vel": 0.5, "tune": 9.75},
+   {"file": "52-1.ogg", "midi": 52, "vel": 0.5, "tune": 2.0},
+   {"file": "52-2.ogg", "midi": 52, "vel": 0.5, "tune": 0.75},
+   {"file": "30-1.ogg", "midi": 30, "vel": 0.5, "tune": 3.75},
+   {"file": "30-2.ogg", "midi": 30, "vel": 0.5, "tune": 0.0},
+   {"file": "42-1.ogg", "midi": 42, "vel": 0.5, "tune": 0.0},
+   {"file": "42-2.ogg", "midi": 42, "vel": 0.5, "tune": -0.5},
+   {"file": "44-1.ogg", "midi": 44, "vel": 0.5, "tune": 8.75},
+   {"file": "44-2.ogg", "midi": 44, "vel": 0.5, "tune": 9.25},
+   {"file": "56-1.ogg", "midi": 56, "vel": 0.5, "tune": -3.25},
+   {"file": "56-2.ogg", "midi": 56, "vel": 0.5, "tune": -19.0},
+   {"file": "31-1.ogg", "midi": 31, "vel": 0.5, "tune": -9.0},
+   {"file": "31-2.ogg", "midi": 31, "vel": 0.5, "tune": -9.0}
+ ]}
+}

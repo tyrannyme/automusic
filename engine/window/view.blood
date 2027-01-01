@@ -1,0 +1,430 @@
+namespace window
+const TIME: u32 = 100; const PLAY: u32 = 100; const HOME: u32 = 105; const LOOP: u32 = 110
+const IN: u32 = 13; const OUT: u32 = 14; const SEEK: u32 = 15
+const SAY: u32 = 16; const APPROVE: u32 = 17; const PART: u32 = 18
+const MAP: u32 = 19; const ALL: u32 = 20; const MIX: u32 = 21
+const A: u32 = 22; const B: u32 = 23; const REMARKS: u32 = 24
+const SECTION: u32 = 25; const RESUME: u32 = 80
+fn ink(c: u32) -> ui.Color { ui.Color.from_rgb(c,1.0) }
+fn rect(mut v: ui.View<auto.look.Do>, x: f32, y: f32, w: f32, h: f32, c: u32) {
+    let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(x,y,w,h),fill:ink(c) })
+}
+fn label(mut v: ui.View<auto.look.Do>, text: str, x: f32, y: f32, size: f32, c: u32, bold: bool = false) {
+    auto.look.paint_words(mut v,text,auto.look.type.Type { face:if bold { 17 } else { 16 },size,line:size+4.0 },ink(c),x,y,500.0)
+}
+fn button(mut v: ui.View<auto.look.Do>, k: auto.look.Look, id: u32, x: f32, y: f32, w: f32, h: f32, text: str, bg: u32 = 0x38383c, icon: auto.look.icon.Icon = auto.look.icon.NONE) {
+    if id==REMARKS { let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(x,y,w,h),fill:ink(0x4a4a4e),radius:5.0 }) }
+    auto.look.at(mut v,"at$id",x,y+if id==REMARKS { 1.0 } else { 0.0 }) { mut v =>
+        let tools = id==IN || id==OUT || id==MIX; let b = auto.look.Block { ground:ink(bg),sign:icon }
+        if bg==0x131316 { b.ink = .Some(ink(0xaeafb3)) } else if bg==0x47474c { b.ink = .Some(ink(0xffffff)) } else if tools && bg!=0xececee { b.ink = .Some(ink(0xcccdd2)) }
+        if !(tools || id==REMARKS || id==A || id==B) { b.words = auto.look.type.NOTE }
+        if id==REMARKS { b.size = 17.0 } else if id==IN || id==OUT { b.size = 15.0 }
+        auto.look.block(mut v,k,"button",text,w,h,auto.look.does(k,id),b)
+    }
+}
+const MORE_PARTS: u32 = 64
+fn capacity(k: auto.look.Look) -> u64 {
+    ((height(k)-if compact(k) { 101.0 } else { 163.0 })/33.0).max(1.0).to_u64()
+}
+fn menu_item(k: auto.look.Look,id: u32) -> auto.look.Item {
+    auto.look.Item { icon:k.command(id).icon,..k.item(id) }
+}
+impl auto.look.Tool for Player {
+    fn commands(t: Player) -> Vec<auto.look.Command> {
+        let list: Vec<auto.look.Command> = [
+         auto.look.Command { id:OPEN,group:"File",icon:auto.look.icon.FOLDER,name:"Open piece…",key:"Ctrl O" },
+         auto.look.Command { id:CREATE,group:"File",icon:auto.look.icon.ADD,name:"New piano piece…",key:"Ctrl N" },
+         auto.look.Command { id:RESUME,group:"View",name:"Return to piece",off:t.p.parts.is_empty() },
+         auto.look.Command { id:ALL,group:"File",icon:auto.look.icon.ALL,name:"All pieces",on:t.files.page }]
+        if t.film.folder!="" { list.push(auto.look.Command { id:CANCEL_VIDEO,group:"File",name:"Cancel video export",off:t.film.stopping }) }
+        if t.files.page { list.push(auto.look.Command { id:FIND_PIECE,name:"Search pieces",key:"/",group:"View" }); list.push(auto.look.Command { id:UNDO,name:"Undo project change",key:"Ctrl Z",group:"Edit",off:t.files.groups.history.is_empty() }); list.append_move(t.files.projects.commands(PROJECTS,t.files.groups.chosen.len())); return list }
+        list.append_move([
+         auto.look.Command { id:REVERT,group:"Edit",name:"Restore original",off:!t.modified },
+         auto.look.Command { id:SAVE,group:"File",icon:auto.look.icon.DONE,name:"Save score as…",key:"Ctrl S" },
+         auto.look.Command { id:HD,group:"File",name:"Export video · 1080p…",off:t.film.folder!="" },
+         auto.look.Command { id:UHD,group:"File",name:"Export video · 4K…",off:t.film.folder!="" },
+         auto.look.Command { id:MIDI,group:"File",icon:auto.look.icon.GRID,name:"Export MIDI…" },
+         auto.look.Command { id:AUDIO,group:"File",icon:auto.look.icon.SOUND,name:"Export WAV…",key:"Ctrl E" },
+         auto.look.Command { id:UNDO,group:"Edit",name:"Undo",icon:auto.look.icon.UNDO,key:"Ctrl Z",off:!t.undo && !t.audition.visible && !t.audition.kept },
+         auto.look.Command { id:REDO,group:"Edit",name:"Redo",icon:auto.look.icon.REDO,key:"Ctrl Shift Z",off:!t.redo },
+         auto.look.Command { id:PREV,group:"View",name:"Previous piece",icon:auto.look.icon.LEFT,off:t.files.list.len()<2 },
+         auto.look.Command { id:NEXT,group:"View",name:"Next piece",icon:auto.look.icon.RIGHT,off:t.files.list.len()<2 },
+         auto.look.Command { id:A,group:"View",icon:auto.look.icon.VERSIONS,name:"Take A",key:"A" },
+         auto.look.Command { id:B,group:"View",icon:auto.look.icon.VERSIONS,name:"Take B",key:"B" },
+         auto.look.Command { id:CHOOSE_B,group:"File",icon:auto.look.icon.COMPARE,name:"Choose take B…" },
+         auto.look.Command { id:DELETE,group:"Edit",icon:auto.look.icon.BIN,name:"Delete note",key:"Del",off:t.edit.selected is .None },
+         auto.look.Command { id:PLAY,group:"View",icon:auto.look.icon.PLAY,name:if t.time.playing { "Pause" } else { "Play" },key:"Space" },
+         auto.look.Command { id:HOME,group:"View",icon:auto.look.icon.LEFT,name:"Return to start",key:"Home" },
+         auto.look.Command { id:LOOP,group:"View",icon:auto.look.icon.TURN,name:"Loop",key:"L",on:t.looped || t.around() is .Some(_) },
+         auto.look.Command { id:COMPARE,group:"View",icon:auto.look.icon.COMPARE,name:"Compare change",key:"C",off:t.audition.spot is .None || t.audition.kept },
+         auto.look.Command { id:SAY,group:"Edit",icon:auto.look.icon.WRITE,name:"Say what to change",key:"R" },
+         auto.look.Command { id:APPROVE,group:"Edit",icon:auto.look.icon.APPROVE,name:if t.feedback.saved.approved { "Withdraw approval" } else { "Approve" },key:"Ctrl Enter" },
+         auto.look.Command { id:REMARKS,name:"Remarks",group:"View",key:"Q",icon:auto.look.icon.REMARKS },
+         auto.look.Command { id:MIX,name:"Mix",group:"Edit",key:"M",icon:window.symbol.TUNE },
+         auto.look.Command { id:PART,name:"Edit notes",group:"Edit",icon:auto.look.icon.WRITE },
+         auto.look.Command { id:SECTION,name:"Sections",group:"View",icon:auto.look.icon.GRID,off:t.p.sections.is_empty() }])
+        list.append_move(t.tools_commands())
+        move list
+    }
+    fn bar(t: Player, k: auto.look.Look) -> auto.look.Bar {
+        if t.files.page { let b = auto.look.Bar { done:t.film.percent.to_f32()/100.0,mark:auto.look.icon.MARK_AUTOMUSIC,color:auto.look.color.tool("automusic"),name:"Automusic",asks:if t.files.brief { CLOSE } else { 0 } }; t.files.projects.titles(PROJECTS,mut b); t.news.bar(NEWS,mut b); if t.form.kind!=0 { b.asks = FORM_NO }; if t.needs.asking { b.asks = LATER_GET }; return b }
+        let b = auto.look.Bar { done:t.film.percent.to_f32()/100.0,undo:UNDO,redo:REDO,before:PREV,after:NEXT,mark:auto.look.icon.MARK_AUTOMUSIC,color:auto.look.color.tool("automusic"),home:ALL,reopen:RESUME,fold:if t.edit.open { DONE } else if t.mixer.open { MIX } else { 0 },asks:if t.feedback.open { CLOSE } else { 0 },name:t.p.title.clone(),detail:if t.modified { "Edited · Restore original" } else { auto.time.clock(t.time.long) },opens:if t.modified { REVERT } else { 0 } }
+        t.news.bar(NEWS,mut b)
+        if t.form.kind!=0 { b.asks = FORM_NO }
+        if t.needs.asking { b.asks = LATER_GET }
+        b
+    }
+    fn menu(t: Player, k: auto.look.Look, which: u32) -> Vec<auto.look.Item> {
+        if t.files.page && t.files.projects.menu(k,PROJECTS,which) is .Some(items) { return items }
+        if t.tools_menu(k,which) is .Some(items) { return items }
+        if which==VIDEO { return [menu_item(k,HD),menu_item(k,UHD)] }
+        if which==SONG_MENU { return [auto.look.Item { id:PICK,n:.Some(t.files.menu),name:"Open piece" },auto.look.Item { id:AUDITION_ROW,n:.Some(t.files.menu),name:"Play or pause" },auto.look.Item { id:PROJECTS+auto.wall.MOVE,name:"Move to project…" }] }
+        if which==CONTEXT { return [auto.look.Item { id:PIN,name:"Say what to change" },auto.look.Item { id:ONLY,name:"Only this part" },auto.look.Item { id:NOTES,name:"Edit its notes" },auto.look.Item { id:FROM_HERE,name:"Play from here" }] }
+        if which==INSTRUMENT || which>=SOUND_GROUP { return t.sound_rows(k,which,INSTRUMENT,SOUND_GROUP,t.p.parts[t.edit.part].instrument) }
+        if t.files.page { return [menu_item(k,auto.look.SEARCH),auto.look.line(),menu_item(k,OPEN),menu_item(k,CREATE),auto.look.line(),t.version()] }
+        if which==EDIT_MENU { return [menu_item(k,UNDO),menu_item(k,REDO),menu_item(k,DELETE),menu_item(k,PART),menu_item(k,ADD_PART),menu_item(k,MIX),menu_item(k,SHAPE),menu_item(k,SAY),menu_item(k,APPROVE)] }
+        if which==VIEW_MENU { return [menu_item(k,SECTION),menu_item(k,REMARKS),menu_item(k,PLAY),menu_item(k,HOME),menu_item(k,LOOP),menu_item(k,BARS),menu_item(k,auto.look.FULL)] }
+        if which!=auto.look.MENU { return t.review_menu(which) }
+        let items: Vec<auto.look.Item> = [menu_item(k,auto.look.SEARCH),auto.look.line(),menu_item(k,ALL),menu_item(k,CREATE),menu_item(k,OPEN),menu_item(k,SAVE),menu_item(k,AUDIO),menu_item(k,MIDI),if t.film.folder!="" { menu_item(k,CANCEL_VIDEO) } else { auto.look.Item { sub:VIDEO,icon:auto.look.icon.CAMERA,name:"Export video" } },menu_item(k,CHOOSE_B),auto.look.line()]
+        if k.h<810.0 {
+            items.append_move([auto.look.Item { name:"Edit",sub:EDIT_MENU,icon:auto.look.icon.WRITE },auto.look.Item { name:"View",sub:VIEW_MENU,icon:auto.look.icon.EYE },menu_item(k,REMARKS)])
+        } else {
+            items.append_move(t.menu(k,EDIT_MENU)); items.push(auto.look.line()); items.append_move(t.menu(k,VIEW_MENU))
+        }
+        items.push(auto.look.line()); items.push(t.version())
+        move items
+    }
+    fn find(t: Player, words: str) -> Vec<auto.look.Found> {
+        let results: Vec<auto.look.Found> = []
+        for i in 0..t.files.list.len() {
+            if t.files.list[i].matches(words) { results.push(auto.look.Found { id:PICK,n:t.files.list[i].key,name:t.files.list[i].title.clone() }) }
+        }
+        if !t.files.page {
+            for i in 0..t.p.sections.len() {
+                let section = t.p.sections[i]
+                if auto.look.says(section.label,words) { results.push(auto.look.Found { id:SECTION,n:i,name:section.label.clone(),detail:auto.time.clock(studio.seconds(t.p,section.beat)) }) }
+            }
+            for i in 0..t.p.parts.len() {
+                if auto.look.says(t.part_name(i+1),words) { results.push(auto.look.Found { id:PART,n:i,name:t.part_name(i+1),detail:"Edit notes" }) }
+            }
+        }
+        move results
+    }
+    fn ask(t: Player, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+        if t.files.page { t.files.projects.ask(k,PROJECTS,mut v) }
+        if t.mixer.open { t.mix_panel(k,mut v) }
+        t.form_box(k,mut v)
+        t.needs_ask(k,mut v)
+        t.news.ask(k,NEWS,mut v)
+        t.answer_panel(k,mut v)
+        t.dialog(k,mut v)
+        if k.news() is .Some(news) {
+            let x = (k.w*0.5-200.0).max(8.0)
+            auto.look.at(mut v,"news",x,k.h-foot(k)-46.0) { mut v =>
+                let words = auto.look.cut(mut v,news.text,auto.look.type.NOTE,k.w*0.5)
+                auto.look.line_box(mut v,k,words,news.word,true)
+            }
+        }
+    }
+    fn on(mut t: Player, mut k: auto.look.Look, move d: auto.look.Do) {
+        if t.news.hears(NEWS,d) || t.needs_hears(mut k,d) { return }
+        if t.files.page && t.files.projects.hears(mut k,PROJECTS,t.files.groups.chosen,d) is .Some(wish) {
+            if wish is .Go { to } { t.files.projects.at = to; t.files.groups.chosen = [] }
+            else if !(wish is .Nothing) { t.files.groups.pending = .Some(move wish); t.files.groups.chosen = [] }
+            return
+        }
+        if t.files.page && d is .Run { id } && id==UNDO { t.files.groups.back = true; return }
+        if t.audition.playing {
+            if d is .Touch { id,touch } && (touch.hand==.Down || touch.hand==.Wheel) { t.back_to_song() }
+            if d is .Run { id } && id!=COMPARE && id!=PLAY && id!=BEFORE && id!=AFTER { t.back_to_song() }
+            if d is .Nth { id,n } { t.back_to_song() }
+        }
+        if t.tools_hear(mut k,d) { return }
+        if t.mixer.open {
+            if d is .Touch { id,touch } {
+                if id==AIR || id==MASTER { t.whole_balance(id,touch); return }
+                if id>=FADERS { t.balance(id,touch); return }
+                if id==BALANCE {
+                    if touch.hand==.Wheel { t.mix_page(k,touch.wheel>0.0) }
+                    return
+                }
+                if touch.hand==.Down { t.mixer.open = false; return }
+            }
+            if d is .Back { t.mixer.open = false; return }
+        }
+        match move d {
+            .Run { id } => match id {
+                CANCEL_VIDEO => t.film.cancel = true
+                OPEN | SAVE | MIDI | HD | UHD | AUDIO | CHOOSE_B | BRIEF => { t.files.choose = id }
+                REVERT => t.edit.request = REVERT
+                FIND_PIECE => k.focus_on(auto.look.search_words(auto.wall.in_projects(project_id()).child("query"),"input"))
+                ORDER => t.files.alpha = !t.files.alpha
+                RESUME => t.files.page = false
+                ALL => { t.files.preview = false; t.close_panels(); t.files.page = true; t.time.playing = false }
+                PREV => if !t.files.page { t.step(false) }
+                NEXT => if !t.files.page { t.step(true) }
+                A | B => if (id==A && t.files.take!=0) || (id==B && t.files.take!=1) { t.files.swap = true }
+                MORE_PARTS => { t.first += capacity(k); if t.first>=t.p.parts.len() { t.first = 0 } }
+                PART => if !t.p.parts.is_empty() { t.edit_part(0) }
+                RESTORE => t.edit.request = RESTORE
+                MIX_PAGE => t.mix_page(k,false)
+                MIX => t.mixer.open = !t.mixer.open
+                COMPARE | KEEP | AGAIN | BEFORE | AFTER | DISMISS => t.audition.request = id
+                UNDO | REDO => if id==UNDO && !t.undo && (t.audition.kept || t.audition.visible) { t.audition.request = UNDO } else { t.edit.request = id }
+                DONE | SELECT => { t.edit = Editing {}; t.feedback.part = 0 }
+                MOVE | ADD | REMOVE => t.edit.tool = id
+                DELETE => if t.edit.selected is .Some(j) { t.edit.change = .Some(studio.NoteEdit { part:t.edit.part,index:j,remove:true }); t.edit.request = DELETE }
+                LENGTH => {
+                    t.edit.length = if t.edit.length>=4.0 { t.edit.step.max(studio.GRAIN) } else { t.edit.length*2.0 }
+                    if t.edit.selected is .Some(j) { t.edit.change = .Some(studio.NoteEdit { part:t.edit.part,index:j,length:.Some(t.edit.length) }); t.edit.request = MOVE }
+                }
+                MUTE => { t.p.parts[t.edit.part].mute = !t.p.parts[t.edit.part].mute; t.edit.request = MUTE }
+                SOLO => { t.p.parts[t.edit.part].solo = !t.p.parts[t.edit.part].solo; t.edit.request = SOLO }
+                JOIN => { t.time.now = (t.time.long-2.0).max(0.0); t.time.playing = true }
+                SAY => {
+                    t.mixer.open = false; t.begin(mut k)
+                    if t.time.playing && t.feedback.draft.is_empty() {
+                        t.feedback.scope = 1
+                        t.feedback.start = display_time(studio.seconds(t.p,(beat(t.p,t.time.now)-1.0).max(0.0)))
+                        t.feedback.end = display_time(t.time.now)
+                    }
+                }
+                EARLIER | LATER => t.step_note(mut k,id==LATER)
+                PIN | ONLY | NOTES | FROM_HERE => if t.pointer.picked>0 && t.pointer.picked<=t.threads.len() {
+                    let i = t.threads[t.pointer.picked-1].part
+                    if id==PIN { t.pin(mut k,t.pointer.picked) }
+                    if id==NOTES { t.edit_part(i) }
+                    if id==ONLY { t.p.parts[i].solo = !t.p.parts[i].solo; t.edit.request = SOLO }
+                    if id==FROM_HERE { t.time.go(studio.seconds(t.p,t.pointer.at.max(0.0))); t.time.playing = true }
+                }
+                APPROVE => if !t.feedback.open && !t.files.page { t.feedback.pending = APPROVE }
+                POST => t.feedback.pending = POST
+                WRITE => { t.files.brief = true; focus_paper(mut k) }
+                CLOSE => { t.files.brief = false; t.keep_draft() }
+                REMARKS => k.open_at(REMARKS,k.w-320.0,100.0)
+                SECTION => k.open_at(SECTION,32.0,108.0)
+                PLAY => if t.audition.playing { t.back_to_song() } else if t.needs.left && !t.needs.packs.is_empty() && !t.listen_state.ready && !t.listen_state.partial && !t.time.playing { k.settled("recordings"); t.needs.asking = true } else { if t.time.now>=t.time.long { t.time.now = 0.0 }; t.time.playing = !t.time.playing }
+                HOME => { t.time.go(0.0) }
+                LOOP => if t.around() is .Some(_) { t.stretch = .None } else { t.edit.request = LOOP }
+                IN => t.zoom = (t.zoom*1.25).min(4.0)
+                OUT => t.zoom = (t.zoom/1.25).max(0.35)
+                _ => ()
+            }
+            .Back => if t.feedback.open { t.keep_draft() } else if t.files.page { } else if t.edit.open { t.edit = Editing {}; t.feedback.part = 0 } else if t.audition.visible { t.audition.request = DISMISS }
+                else { t.files.preview = false; t.close_panels(); t.files.page = true; t.time.playing = false }
+            .Edit { id,edit } => if id==BRIEF { let _ = t.files.words.edit(mut k,id,edit) } else if edit is .Enter { t.feedback.pending = POST } else { let _ = t.feedback.draft.edit(mut k,id,edit) }
+            .Write { id,text } => if id==FIND_PIECE { t.files.query = text.clone() } else if id==FROM { t.feedback.start = text.clone() } else if id==TO { t.feedback.end = text.clone() }
+            .Nth { id,n } => match id {
+                PICK => if t.files.row_of(n) is .Some(i) { t.open_row(i) }
+                AUDITION_ROW => if t.files.row_of(n) is .Some(i) { t.hear_row(i,-1.0) }
+                PART => { t.mixer.open = false; t.edit_part(n) }
+                MUTE => { t.p.parts[n].mute = !t.p.parts[n].mute; t.edit.request = MUTE }
+                SOLO => { t.p.parts[n].solo = !t.p.parts[n].solo; t.edit.request = SOLO }
+                INSTRUMENT => { t.p.parts[t.edit.part].instrument = t.sounds[n].clone(); t.edit.request = INSTRUMENT }
+                WHEN => { t.feedback.scope = n; t.feedback.targets = [] }
+                WHO => { t.feedback.part = n; t.feedback.targets = []; t.feedback.parts = [] }
+                SECTION => { t.time.go(studio.seconds(t.p,t.p.sections[n].beat)) }
+                REMARKS => { let m = t.feedback.saved.remarks[n]; if m.decision=="review" { t.audition.selected = n+1; t.audition.seen = 0 }; t.time.go(m.start); k.keep(if m.reply=="" { m.text.clone() } else { "${m.text}   Reply — ${m.reply}" }) }
+                _ => ()
+            }
+            .Touch { id, touch } => if t.files.page && id>=SONG_ROW { t.row_touch(mut k,(id-SONG_ROW).to_u64(),touch) } else if id==STRING && touch.hand==.Down {
+                for i in 0..8u64 {
+                    if std.f64.abs(string_y(i,(touch.x/k.w).to_f64())*(k.h-44.0).to_f64()-touch.y.to_f64())<24.0 { t.files.key = KEYS[i]; t.files.choose = TRY; break }
+                }
+            } else if id==GAIN || id==PAN || id==STRENGTH { t.slider(id,touch) }
+            else if id==SEEK && t.edit.open { t.note_touch(k,touch) }
+            else if id==SEEK { t.near(mut k,touch) }
+            else if id==MAP && (touch.hand==.Up || touch.right) { t.seeking = false }
+            else if touch.hand==.Down || (touch.hand==.Drag && id==MAP) {
+                if id==MAP { t.seeking = touch.hand==.Drag }
+                let gap = (k.w*0.023).clamp(20.0,40.0)
+                let at = if id==MAP { t.time.long*((touch.x-gap)/(k.w-gap*2.0)).to_f64() } else {
+                    studio.seconds(t.p,(beat(t.p,t.time.now)+(touch.x/k.w-0.5).to_f64()*12.0/t.zoom).max(0.0))
+                }
+                t.time.go(at)
+            }
+            _ => ()
+        }
+    }
+    fn draw(t: Player, k: auto.look.Look, mut v: ui.View<auto.look.Do>) {
+        if t.files.page { t.project(k,mut v); return }
+        let h = height(k); let gap = (k.w*0.023).clamp(20.0,40.0)
+        v.col("all",ui.Box { h:.Fill }) { mut v =>
+            v.stack("stage",ui.Box { h:.Fixed(h) }) { mut v =>
+                if t.edit.open { t.roll(k,mut v,h) } else {
+                v.image("music",ui.Size { w:k.w,h },t.image)
+                v.stack("overlay",ui.Box { w:.Fill,h:.Fill }) { mut v =>
+                    t.stage(k,mut v,gap,h)
+                }
+                }
+            }
+            auto.look.touched(mut v,k,SEEK,true)
+            v.stack("map",ui.Box { w:.Fill,h:.Fixed(tape(k)) }) { mut v =>
+                t.map(k,mut v,gap)
+            }
+            auto.look.touched(mut v,k,MAP,false)
+            v.stack("transport",ui.Box { h:.Fixed(foot(k)) }) { mut v => t.transport(k,mut v,gap) }
+        }
+    }
+}
+fn Player.stage(t: Player,k: auto.look.Look,mut v: ui.View<auto.look.Do>,gap: f32,h: f32) {
+    let small = compact(k); let top = if small { 15.0f32 } else { 27.0f32 }
+    let b = beat(t.p,t.time.now); let s = k.w.to_f64()*t.zoom/12.0
+    let section = t.p.title.clone()
+    for m in t.p.sections { if m.beat<=b { section = m.label.clone() } }
+    if t.p.sections.len()<2 { label(mut v,section,gap,top,if small { 23.0 } else { 31.0 },0xf1f1f2,true) }
+    let micros = t.p.tempo[0][1]
+    for row in t.p.tempo { if row[0]<=b { micros = row[1] } }
+    let bpm = std.f64.round(60000000.0*t.p.speed/micros).to_u64()
+    let meter = "4/4"; let span = 4.0f64
+    for m in t.p.meter { if m[0]<=b { meter = "${m[1].to_u64()}/${m[2].to_u64()}"; span = 4.0*m[1]/m[2] } }
+    let bars = studio.bar_count(t.p)
+    label(mut v,"Bar ${std.num.min(bars,studio.bar_at(t.p,b.max(0.0)))} of $bars    ·    $bpm bpm    ·    $meter",gap,top+if small { 32.0 } else { 45.0 },13.0,0xb9b9be)
+    let unit = 1.0f64
+    for m in t.p.meter { if m[0]<=b { unit = 4.0/m[2] } }
+    let count = std.num.max((span/unit).to_u64(),1u64)
+    for j in ((b-6.0/t.zoom).max(0.0)/unit).to_u64()..((b+6.0/t.zoom).min(t.p.length)/unit).to_u64()+1 {
+        let x = k.w*0.5+((j.to_f64()*unit-b)*s).to_f32()
+        rect(mut v,x,h-if j%count==0 { 12.0 } else { 6.0 },1.0,12.0,0x89898f)
+        if j%count==0 && x>28.0 && x<k.w-182.0 { label(mut v,"Bar ${j/count+1}",x-16.0,h-34.0,12.0,0xdfdfe6) }
+    }
+    if t.listen_state.waiting && !t.listen_state.requested && (!t.listen_state.ready || t.listen_state.partial) { label(mut v,"Rendering mix…",gap,top+70.0,13.0,0xaeafb3) }
+    label(mut v,"Take",k.w-gap-222.0,top+6.0,13.0,0xf1f1f2,true)
+    t.hover_label(mut v,k)
+    if t.feedback.open && !t.feedback.targets.is_empty() {
+        t.pins(mut v,k,t.feedback.targets,t.feedback.saved.remarks.len()+1)
+    } else if (t.feedback.open || t.pointer.drag) && t.feedback.scope!=2 {
+        let point = std.num.parse_f64(t.feedback.start) ?? t.time.now
+        let x = k.w*0.5+((beat(t.p,point)-b)*s).to_f32()
+        if t.feedback.scope==1 {
+            let stop = std.num.parse_f64(t.feedback.end) ?? point
+            let end = k.w*0.5+((beat(t.p,stop)-b)*s).to_f32()
+            let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(x,70.0,(end-x).max(1.0),h-70.0),fill:ui.Color.from_rgb(0xffda18,0.09) })
+            rect(mut v,end,70.0,1.0,h-70.0,0xffda18)
+        }
+        rect(mut v,x,70.0,1.0,h-70.0,0xffda18)
+        rect(mut v,x-11.0,49.0,22.0,22.0,0xffda18)
+        label(mut v,"${t.feedback.saved.remarks.len()+1}",x-4.0,52.0,13.0,0x171719,true)
+    }
+    for i in 0..t.feedback.saved.remarks.len() {
+        let m = t.feedback.saved.remarks[i]
+        if !m.targets.is_empty() { t.pins(mut v,k,m.targets,i+1); continue }
+        let x = k.w*0.5+((beat(t.p,m.start)-b)*s).to_f32()
+        if x>12.0 && x<k.w-12.0 {
+            if m.decision=="working" { label(mut v,"Working…",x+15.0,52.0,13.0,0xffda18,true) }
+            rect(mut v,x,70.0,1.0,h-70.0,0xffda18)
+            auto.look.at(mut v,"marker$i",x-11.0,49.0) { mut v =>
+                auto.look.press(mut v,k,"pin",ui.Box { w:.Fixed(22.0),h:.Fixed(22.0),justify:.Center },auto.look.Face { ground:.Some(auto.look.color.mark()),radii:auto.look.round(4.0) },auto.look.Does { what:.Nth { id:REMARKS,n:i } }) { mut v =>
+                    auto.look.words(mut v,"n","${i+1}",auto.look.type.STRONG,ink(0x171719))
+                }
+            }
+        }
+    }
+    let total = t.p.parts.len()
+    let first = if total>capacity(k) { t.first } else { 0u64 }
+    let n = std.num.min(total-first,capacity(k))
+    if total>n { button(mut v,k,MORE_PARTS,gap,h-35.0,128.0,27.0,"${first+1}–${first+n} of $total",0x38383c,auto.look.icon.RIGHT) }
+    let step = ((h-if small { 101.0 } else { 163.0 })/n.to_f32().max(1.0)).min(k.h*if small { 0.076 } else { 0.0795 })
+    if t.p.sections.len()>1 {
+        let title = auto.look.type.Type { face:17,size:if small { 23.0 } else { 31.0 },line:36.0 }
+        let width = v.measure_text(section,auto.look.font(title))
+        auto.look.at(mut v,"section",gap,top) { mut v =>
+            auto.look.press(mut v,k,"title",ui.Box { w:.Fixed(width+32.0),h:.Fixed(title.size+6.0),gap:10.0 },auto.look.Face {},auto.look.opens(SECTION,.Below,"Sections")) { mut v =>
+                auto.look.words(mut v,"name",section,title,ink(0xf1f1f2))
+                auto.look.icon(mut v,"arrow",auto.look.icon.DOWN,16.0,auto.look.color.soft())
+            }
+        }
+    }
+    for i in first..first+n {
+        let y = (h+if small { 49.0 } else { 65.0 })*0.5+((i-first).to_f32()+0.5-n.to_f32()*0.5)*step
+        let a = t.p.parts[i]; let c = color(i,total)
+        let power = t.meter(i)
+        auto.look.at(mut v,"part$i",gap,y-step*0.5) { mut v => auto.look.instrument_row(mut v,k,"row",symbol_for(a.instrument),t.part_name(i+1),if small { 182.0 } else { 220.0 },step,ink(c),power>0.0,power*(0.6+t.level()),auto.look.Does { what:.Nth { id:PART,n:i } }) }
+    }
+    let r = k.w-gap
+    let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(r-184.0,top,77.0,31.0),fill:ink(0x131316),radius:7.0 })
+    button(mut v,k,A,r-182.0,top+2.0,36.0,27.0,"A",if t.files.take==0 { 0x47474c } else { 0x131316 })
+    button(mut v,k,B,r-145.0,top+2.0,36.0,27.0,"B",if t.files.take==1 { 0x47474c } else { 0x131316 })
+    button(mut v,k,REMARKS,r-95.0,top,95.0,31.0,"Remarks",0x38383c,window.symbol.SAY)
+    let y = h-if small { 39.0 } else { 51.0 }
+    button(mut v,k,OUT,r-135.0,y,31.0,30.0,"",0x303034,window.symbol.MINUS)
+    button(mut v,k,IN,r-98.0,y,31.0,30.0,"",0x303034,window.symbol.PLUS)
+    if t.around() is .Some(_) && t.stretch is .Some(bars) {
+        button(mut v,k,HEAR_BARS,r-286.0,y,112.0,29.0,if bars[0]==bars[1] { "Bar ${bars[0]}" } else { "Bars ${bars[0]}–${bars[1]}" },0x38383c,auto.look.icon.TURN)
+        button(mut v,k,ALL_BARS,r-171.0,y,29.0,29.0,"",0x38383c,auto.look.icon.CLOSE)
+    } else if t.looped { button(mut v,k,JOIN,r-270.0,y,125.0,29.0,"Hear the seam") }
+    button(mut v,k,MIX,r-61.0,y,61.0,30.0,"Mix",0x303034,window.symbol.TUNE)
+}
+fn Player.map(t: Player,k: auto.look.Look,mut v: ui.View<auto.look.Do>,gap: f32) {
+    let h = tape(k); let w = k.w-gap*2.0; let mid = h*0.607
+    rect(mut v,0.0,0.0,k.w,h,0x242427)
+    if t.around() is .Some(s) {
+        let from = gap+w*(s[0]/t.time.long).to_f32(); let to = gap+w*(s[1]/t.time.long).to_f32()
+        rect(mut v,from,4.0,to-from,h-8.0,0x313137)
+        rect(mut v,from,4.0,2.0,h-8.0,0x8b8c95); rect(mut v,to-2.0,4.0,2.0,h-8.0,0x8b8c95)
+    }
+    let x = (t.time.now/t.time.long).to_f32()*w
+    let step = if w>1100.0 { 3u64 } else { 2u64 }
+    for i in 0..w.to_u64()/step {
+        let u = i*step; let power = 0.0f32
+        for j in u*t.peaks.len()/w.to_u64()..(u+step)*t.peaks.len()/w.to_u64() {
+            let p = t.peaks[j]; power = power.max(p[1]).max(-p[0])
+        }
+        let r = (h*0.25*std.f32.pow(power/0.68,0.72)).max(1.0)
+        rect(mut v,gap+u.to_f32(),mid-r,step.to_f32()-1.0,2.0*r,if u.to_f32()<x { 0xc3c4cc } else { 0x71727c })
+    }
+    let current = 0.0f64
+    for m in t.p.sections { if studio.seconds(t.p,m.beat)<=t.time.now { current = m.beat } }
+    for m in t.p.sections {
+        let at = gap+(studio.seconds(t.p,m.beat)/t.time.long).to_f32()*w
+        rect(mut v,at,7.0,1.0,h-17.0,0x424246)
+        let here = at<=x+gap && m.beat==current
+        label(mut v,m.label,at+8.0,8.0,13.0,if here { 0xffffff } else { 0xc6c6c9 },here)
+    }
+    for m in t.feedback.saved.remarks {
+        if !m.whole { highlight(mut v,gap,w,h,t.time.long,m.start,m.end) }
+    }
+    if (t.feedback.open || t.pointer.drag) && t.feedback.scope!=2 {
+        let start = std.num.parse_f64(t.feedback.start) ?? t.time.now
+        highlight(mut v,gap,w,h,t.time.long,start,if t.feedback.scope==1 { std.num.parse_f64(t.feedback.end) ?? start } else { start })
+    }
+    rect(mut v,gap+x-1.0,mid-h*0.32,2.0,h*0.64,0xf6f6f8)
+    let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(gap+x-3.0,mid-h*0.32-3.0,6.0,6.0),fill:ink(0xf6f6f8),radius:3.0 })
+}
+fn Player.transport(t: Player,k: auto.look.Look,mut v: ui.View<auto.look.Do>,gap: f32) {
+    let mid = foot(k)*0.5; let x = if compact(k) { (k.w*0.5).min(k.w-460.0) } else { k.w*0.5 }
+    rect(mut v,0.0,0.0,k.w,foot(k),0x2a2a2c)
+    let busy = t.work.busy!="" || t.work.writing; let room = x-auto.time.ROW*0.5-gap-12.0
+    let words = if t.work.writing { "Exporting WAV…" } else if busy { t.work.busy.clone() } else if t.edit.open { "Drag a note or its right edge. Double-click to add." } else { "Click what you want changed" }
+    let style = auto.look.type.Type { face:16,size:13.0,line:17.0 }
+    if t.edit.open && !busy && v.measure_text(words,auto.look.font(style))>room { words = "Drag to edit" }
+    // The clock comes first. News is cut short and a hint stays away.
+    let fits = v.measure_text(words,auto.look.font(style))<=room
+    if fits || (busy && room>60.0) { label(mut v,if fits { words } else { auto.look.cut(mut v,words,style,room) },gap,mid-9.0,13.0,0xc6c6c9) }
+    auto.look.at(mut v,"player",x-auto.time.ROW*0.5,mid-21.0) { mut v => auto.time.player_row(mut v,k,"row",TIME,t.time) }
+    let yes = if t.feedback.saved.approved { "Approved" } else { "Approve" }
+    let small = compact(k)
+    let side = if small { 42.0f32 } else { auto.look.size.ANSWER }
+    let wide = auto.look.answer_wide(mut v,"Say what to change",small)+auto.look.answer_wide(mut v,yes,small)+6.0
+    auto.look.at(mut v,"answers",k.w-wide-14.0,mid-side*0.5) { mut v =>
+        v.row("pair",ui.Box { w:.Hug,gap:6.0 }) { mut v =>
+            auto.look.answer(mut v,k,"say",auto.look.icon.WRITE,"Say what to change",.Mark,auto.look.does(k,SAY),small)
+            auto.look.answer(mut v,k,"yes",auto.look.icon.APPROVE,yes,if t.feedback.saved.approved { .Given } else { .Plain },auto.look.does(k,APPROVE),small)
+        }
+    }
+}
+
+fn highlight(mut v: ui.View<auto.look.Do>,gap: f32,w: f32,h: f32,total: f64,start: f64,end: f64) {
+    if !start.is_finite() || !end.is_finite() || start<0.0 || start>total { return }
+    let x = gap+w*(start/total).to_f32()
+    rect(mut v,x,4.0,2.0,h-8.0,0xffd51a)
+    if end>start {
+        let span = w*((end.min(total)-start)/total).to_f32()
+        let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(x,4.0,span,h-8.0),fill:ink(0xffd51a).with_alpha(0.11) })
+        rect(mut v,x+span,4.0,2.0,h-8.0,0xffd51a)
+    }
+}
+
+
+const EDIT_MENU: u32 = 66; const VIEW_MENU: u32 = 67; const SOUND_GROUP: u32 = 1000
+fn pretty(id:str) -> str { studio.display_instrument(id) }

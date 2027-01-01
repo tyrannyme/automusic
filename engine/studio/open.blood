@@ -1,0 +1,116 @@
+namespace studio
+
+fn read_text(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.read_text(path)? }
+    catch { _ => fail Problem { message:"Cannot read $path. Choose an existing UTF-8 file." } }
+}
+
+fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.read(path)? }
+    catch { _ => fail Problem { message:"Cannot read $path. Choose an existing file." } }
+}
+
+fn absolute(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    try { std.path.resolve(path)? } catch { _ => fail Problem { message:"Cannot resolve $path." } }
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind==.Dir } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn save_text(path: str, data: str) needs { std.sys.Fs } fails { Problem } {
+    let bytes = std.text.into_bytes(data.clone())
+    save_new(path,std.bytes.Bytes.into_vec(move bytes))?
+}
+
+// Only a user-selected .py score goes through the Python authoring API.
+@derive(std.Json)
+struct Written {
+    @std.Json(raw)
+    score: str
+    origins: Vec<Vec<NoteOrigin>> = []
+    lines: Vec<Vec<Option<u64>>> = []
+}
+
+fn script(path: str) -> Piece needs { std.sys.Process,std.sys.Env } fails { Problem } {
+    let command = std.sys.command(std.sys.Env.var("AUTOMUSIC_PYTHON") ?? "python")
+    let program = "import json,sys; from pathlib import Path; from automusic.song import run; "
+    program.push("s=run(Path(sys.argv[1])); score=s.piece(); ")
+    program.push("lines=[[s.lines.get((id(p),n[0],n[1])) for n in p['notes']] for p in score['parts']]; ")
+    program.push("print(json.dumps(dict(score=score,lines=lines)))")
+    command.args = ["-c",move program,path.clone()]
+    command.timeout_ns = 120000000000
+    let result = try { std.sys.Process.run(command)? }
+        catch {
+            std.sys.Nonzero { output } => fail Problem { message:output.stderr.clone() },
+            _ => fail Problem { message:"Set AUTOMUSIC_PYTHON to Python with automusic installed to run a .py score." }
+        }
+    let script = std.json.decode<Written>(result.stdout) ?? fail Problem { message:"The Python script did not return a piece." }
+    let p = read_piece(script.score)?
+    p.source_lines = move script.lines
+    p
+}
+
+fn opened(path: str, c: Catalog) -> Piece needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let state = working(path)?
+    if state.head!="" && state.head!=state.original { return snapshot(path,state.head)? }
+    original_file(path,c)?
+}
+
+fn original_file(path: str, c: Catalog) -> Piece needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    if is_folder(path) { return read_piece(read_text("$path/piece.json")?)? }
+    let lower = std.text.ascii_lower_str(path)
+    if lower.ends_with(".json") { return read_piece(read_text(path)?)? }
+    if lower.ends_with(".ts") { return typescript(read_text(path)?,c)? }
+    if lower.ends_with(".py") { return script(path)? }
+    if lower.ends_with(".mid") || lower.ends_with(".midi") {
+        let title = try { std.text.rsplit_once(file_name(path) ?? "",".")?.before }
+            catch { std.NotFound { .. } => "Untitled" }
+        let p = read_midi(read_bytes(path)?,title,c,writing_names(c)?)?
+        validate(p)?
+        return p
+    }
+    fail Problem { message:"Choose a .ts, .py, .json or .mid file, or a take folder." }
+}
+
+fn command(args: [str]) -> str needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra,Notice,std.sys.Clock,auto.fetch.Web } fails { Problem } {
+    if args.is_empty() { return guide_page(args)? }
+    if args[0]=="--version" { return VERSION }
+    if args[0]=="--help" || args[0]=="-h" { return help("")? }
+    if args.len()==2 && (args[1]=="--help" || args[1]=="-h") { return help(args[0])? }
+    if args[0]=="reply" && args.len()==4 { return reply(args[1],args[2],args[3])? }
+    if args[0]=="guide" { return guide_page(args[1..])? }
+    let c = catalog()?
+    if args[0]=="wait" || args[0]=="answer" { return spot_command(args,c)? }
+    if args[0]=="video" { return video_command(args)? }
+    if args[0]=="convert" { return convert_score(args,c)? }
+    let a = options(args)?
+    if args[0]=="create" { return create_score(mut c,a)? }
+    if args[0]=="list" { return list_sounds(c,a)? }
+    if args[0]=="compare" { return compare(mut c,a)? }
+    if args[0]=="audition" { return audition(mut c,a)? }
+    if args[0]=="samples" { return samples(mut c,a.files)? }
+    if args[0]=="instruments" { expand(mut c,a.files)?; return instruments(c,a.files)? }
+    if listed(["inspect","show","check","render","change","edit"],args[0]) && a.files.len()==1 {
+        let p = opened(a.files[0],c)?
+        if args[0]=="render" { adjust(mut p,a)? }
+        expand_score(mut c,p)?
+        if args[0]=="edit" { return edit_report(p,a.mix)? }
+        if listed(["inspect","show","check"],args[0]) { return inspect(p,c,a)? }
+        if args[0]=="change" { return change(p,c,a)? }
+        return take(p,c,a)?
+    }
+    if args[0]=="midi" && args.len()==3 {
+        let p = opened(args[1],c)?
+        expand_score(mut c,p)?
+        if std.text.ascii_lower_str(args[2]).ends_with(".json") { save_text(args[2],write_piece(p))? }
+        else { save_new(args[2],midi(p,c)?)? }
+        let w = std.json.Writer.new()
+        w.begin_object(); w.field_str("file",absolute(args[2])?); w.end_object()
+        return std.json.Writer.finish(move w)
+    }
+    let names: Vec<str> = []
+    for op in operations() { names.push(op.name.clone()) }
+    if auto.command.nearest(args[0],names) is .Some(name) { fail Problem { message:"Check the arguments. Use ${help(name)?}" } }
+    fail Problem { message:"Unknown command ${args[0]}. Run guide list." }
+}

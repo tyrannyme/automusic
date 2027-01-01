@@ -1,0 +1,80 @@
+namespace studio
+
+// Ported from NumPy 2.5.5 SeedSequence, PCG64 and random_standard_normal.
+// See NUMPY-LICENSE.txt for the authors and licences.
+@derive(Copy)
+struct Noise { hi: u64, lo: u64, inc_hi: u64, inc_lo: u64 }
+
+@overflow(wrap)
+fn scramble(x: u32, mut hash: u32, scale: u32) -> u32 {
+    let v = x ^ hash
+    hash *= scale
+    v *= hash
+    v ^ (v>>16u32)
+}
+
+@overflow(wrap)
+fn Noise.seed(words: [u32]) -> Noise {
+    let pool = [0u32;4]
+    let hash = 0x43b0d7e5u32
+    for i in 0u64..4 {
+        pool[i] = scramble(if i<words.len() { words[i] } else { 0u32 },mut hash,0x931e8875)
+    }
+    for i in 0..std.num.max(4u64,words.len()) {
+        for j in 0u64..4 {
+            if i==j { continue }
+            let src = if i<4 { pool[i] } else { words[i] }
+            let v = 0xca01f9ddu32*pool[j]-0x4973f715u32*scramble(src,mut hash,0x931e8875)
+            pool[j] = v ^ (v>>16u32)
+        }
+    }
+    hash = 0x8b51f9ddu32
+    let state = [0u64;4]
+    for i in 0u64..8 {
+        let v = scramble(pool[i%4],mut hash,0x58f38ded)
+        state[i/2] |= v.to_u64()<<((i%2)*32)
+    }
+    let inc_hi = (state[2]<<1u64) | (state[3]>>63u64)
+    let inc_lo = (state[3]<<1u64) | 1u64
+    let lo = inc_lo+state[1]
+    let hi = inc_hi+state[0]+(if lo<inc_lo { 1u64 } else { 0u64 })
+    let rng = Noise { hi,lo,inc_hi,inc_lo }
+    rng.advance()
+    rng
+}
+
+@overflow(wrap)
+fn Noise.advance(mut rng: Noise) {
+    let a = 4865540595714422341u64
+    let product = rng.lo*a
+    let top = rng.lo.mul_hi(a)+rng.hi*a+rng.lo*2549297995355413924u64
+    rng.lo = product+rng.inc_lo
+    rng.hi = top+rng.inc_hi+(if rng.lo<product {1u64} else {0u64})
+}
+fn Noise.raw(mut rng: Noise) -> u64 {
+    rng.advance()
+    (rng.hi ^ rng.lo).rotate_right(rng.hi>>58u64)
+}
+fn Noise.uniform(mut rng: Noise) -> f64 {
+    (rng.raw()>>11u64).to_f64()/9007199254740992.0
+}
+fn Noise.normal(mut rng: Noise) -> f64 {
+    loop {
+        let bits = rng.raw()
+        let index = bits & 255u64
+        let magnitude = (bits>>9u64) & 0x000fffffffffffffu64
+        let x = magnitude.to_f64()*WI[index]
+        if bits & 256u64 != 0 { x = -x }
+        if magnitude<KI[index] { return x }
+        if index==0 {
+            loop {
+                let a = -0.2736612373297583*std.f64.log1p(-rng.uniform())
+                let b = -std.f64.log1p(-rng.uniform())
+                if b+b>a*a {
+                    let z = a+3.654152885361009
+                    return if magnitude & 256u64 != 0 { -z } else { z }
+                }
+            }
+        } else if (FI[index-1]-FI[index])*rng.uniform()+FI[index]<std.f64.exp(-0.5*x*x) { return x }
+    }
+}

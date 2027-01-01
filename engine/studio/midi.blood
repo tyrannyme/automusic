@@ -1,0 +1,106 @@
+namespace studio
+
+// Sort in beats before rounding. Equal times retain file order within a priority.
+struct MidiEvent {
+    beat: f64 = 0.0, priority: u64 = 0, status: u64 = 255, a: u64, b: u64 = 0, denom: u64 = 0, label: str = ""
+}
+
+fn variable(mut w: std.bytes.Bytes, n: u64) {
+    if n>=128 { variable_prefix(mut w,n/128) }
+    w.push_byte((n%128).to_u8())
+}
+
+fn variable_prefix(mut w: std.bytes.Bytes, n: u64) {
+    if n>=128 { variable_prefix(mut w,n/128) }
+    w.push_byte((128+n%128).to_u8())
+}
+
+fn midi_text(mut w: std.bytes.Bytes, kind: u64, text: str) {
+    w.push_byte(255)
+    w.push_byte(kind.to_u8())
+    variable(mut w,text.len())
+    w.push_str(text)
+}
+
+fn ticks(p: Piece, beat: f64) -> u64 fails { Problem } {
+    let tick = (beat*p.ppq.to_f64()).round_ties_even()
+    if tick>9.0e15 { fail Problem { message:"Shorten the piece before exporting MIDI." } }
+    tick.to_u64()
+}
+
+fn midi_track(mut w: std.bytes.Bytes, p: Piece, name: str, move events: Vec<MidiEvent>, port: u64 = 0) fails { Problem } {
+    events.sort_by { x,y =>
+        if x.beat<y.beat { .Less } else if x.beat>y.beat { .Greater }
+        else if x.priority<y.priority { .Less } else if x.priority>y.priority { .Greater } else { .Equal }
+    }
+    w.push_str("MTrk")
+    let mark = w.len()
+    w.push_u32_be(0)
+    w.push_byte(0)
+    midi_text(mut w,3,name)
+    // Port zero is the default. Route subsequent banks before any channel events.
+    if port>0 { w.push_bytes([0,255,33,1,port.to_u8()]) }
+    let last = 0u64
+    let running = 0u64
+    for e in events {
+        let next = ticks(p,e.beat)?
+        variable(mut w,next-last)
+        last = next
+        if e.status==255 {
+            running = 0
+            if e.a==81 {
+                w.push_bytes([255,81,3]); w.push_u24_be(e.b.to_u32())
+            } else if e.a==88 {
+                w.push_bytes([255,88,4,e.b.to_u8(),e.denom.to_u8(),24,8])
+            } else { midi_text(mut w,e.a,e.label) }
+        } else {
+            if e.status!=running { w.push_byte(e.status.to_u8()); running = e.status }
+            w.push_byte(e.a.to_u8())
+            if running/16!=12 { w.push_byte(e.b.to_u8()) }
+        }
+    }
+    variable(mut w,std.num.max(last,ticks(p,p.length)?)-last)
+    w.push_bytes([255,47,0])
+    w.put_u32_be(mark,(w.len()-mark-4).to_u32())
+}
+
+pub fn midi(p: Piece, c: Catalog) -> Vec<u8> fails { Problem } {
+    if p.parts.len()>65534 { fail Problem { message:"Too many MIDI tracks." } }
+    let w = std.bytes.Bytes.new()
+    w.push_str("MThd")
+    w.push_u32_be(6)
+    w.push_u16_be(1)
+    w.push_u16_be((p.parts.len()+1).to_u16())
+    w.push_u16_be(p.ppq.to_u16())
+    let clock: Vec<MidiEvent> = []
+    for t in p.tempo {
+        clock.push(MidiEvent { beat:t[0],a:81,b:(t[1]/p.speed).round_ties_even().clamp(1.0,16777215.0).to_u64() })
+    }
+    for t in p.meter { clock.push(MidiEvent { beat:t[0],priority:1,a:88,b:t[1].to_u64(),denom:t[2].log2().to_u64() }) }
+    for t in p.sections { clock.push(MidiEvent { beat:t.beat,priority:2,a:6,label:t.label.clone() }) }
+    midi_track(mut w,p,p.title,move clock)?
+    let pitched = 0u64
+    for part in p.parts {
+        let index = instrument_index(c,part.instrument) ?? fail Problem { message:"Unknown MIDI instrument ${part.instrument}." }
+        let inst = c.instruments[index]
+        let port = if inst.drum { 0u64 } else { (pitched/15)%128 }
+        let slot = pitched%15
+        let ch = if inst.drum { 9u64 } else if slot<9 { slot } else { slot+1 }
+        if !inst.drum { pitched += 1 }
+        let events: Vec<MidiEvent> = []
+        events.push(MidiEvent { a:4,label:part.instrument.clone() })
+        events.push(MidiEvent { priority:1,status:192+ch,a:if inst.drum { 0u64 } else { inst.program } })
+        for r in part.cc { events.push(MidiEvent { beat:r[0],priority:2,status:176+ch,a:r[1].to_u64(),b:r[2].to_u64() }) }
+        for r in part.bend {
+            let pitch = (r[1]+8192.0).to_u64()
+            events.push(MidiEvent { beat:r[0],priority:2,status:224+ch,a:pitch%128,b:pitch/128 })
+        }
+        for n in part.notes {
+            let key = if inst.drum && inst.hits.len()==0 { inst.program } else { n[1].to_u64() }
+            events.push(MidiEvent { beat:n[0],priority:4,status:144+ch,a:key,b:n[3].to_u64() })
+            events.push(MidiEvent { beat:n[0]+n[2].max(1.0/p.ppq.to_f64()),priority:3,status:128+ch,a:key,b:45 })
+        }
+        midi_track(mut w,p,part.name,move events,port)?
+    }
+    std.bytes.Bytes.into_vec(move w)
+}

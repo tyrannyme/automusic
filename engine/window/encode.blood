@@ -1,0 +1,90 @@
+namespace window
+
+fn stopping(folder:str) -> bool needs { std.sys.Fs } { studio.video_cancelled(folder) }
+fn film_output(path:str) -> str needs { std.sys.Fs } fails { studio.Problem } {
+    if !std.text.ascii_lower_str(path).ends_with(".mp4") { fail studio.Problem { message:"Choose a new .mp4 file." } }
+    if try { let _ = std.sys.Fs.stat(path)?; true } catch { _ => false } { fail studio.Problem { message:"Choose an unused name for the video." } }
+    let parent = studio.parent(path) ?? "."
+    let dir = try { std.path.resolve(if parent=="" { "." } else { parent.clone() })? }
+        catch { _ => fail studio.Problem { message:"Choose an existing folder for the video." } }
+    studio.join(dir,studio.file_name(path) ?? fail studio.Problem { message:"Give the video a file name." })
+}
+fn encode_video(path:str,dest:str,large:bool,folder:str,source:str,jobs:std.sync.Channel<Job>,from:f64 = 0.0,to:f64 = 0.0) -> str
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra,Ribbons,auto.stage.Card }
+    fails { studio.Problem } {
+    let start = std.perf.now_ns()
+    let output = film_output(dest)?
+    let ffmpeg = std.sys.Env.var("AUTOMUSIC_FFMPEG") ?? auto.film.encoder() ?? fail studio.Problem { message:"The encoder that came with Automusic is missing. Install Automusic again." }
+    let w = if large { 3840u32 } else { 1920u32 }
+    let h = w/16*9
+    let cancelled = studio.Problem { message:"Video export cancelled." }
+    if stopping(folder) { fail cancelled.clone() }
+    let p = studio.score_file(path)?
+    let cached = film_cache(source,p,jobs)
+    let mix = studio.score_only(p)
+    let shape:Option<Shape> = .None
+    if cached is .Some(pair) {
+        mix.audio = pair.audio.clone()
+        shape = .Some(pair.shape.clone())
+    } else if !studio.missing(p)?.is_empty() && heard(source,p) is .Some(ready) { mix = move ready }
+    else { studio.all_here(p)?; mix = studio.preview(p,0.0,.None)? }
+    let mixed = std.perf.now_ns()
+    if stopping(folder) { fail cancelled.clone() }
+    let scene = film_scene(mix,shape)
+    let sound = if to>from { studio.excerpt(mix.audio,from,to) } else { std.mem.replace(mut mix.audio,[]) }
+    if sound.is_empty() { fail studio.Problem { message:"Choose a start and end inside the piece." } }
+    let frames = ((sound.len()/2+799)/800).to_u32()
+    let lights = std.perf.now_ns()
+    if auto.stage.Card.open(0)<1 { fail studio.Problem { message:"Cannot open the graphics device." } }
+    if folder!="" && !studio.claim_video(folder) { fail cancelled.clone() }
+    let movie = try { auto.film.open(auto.film.Options { ffmpeg,output:output.clone(),w,h,frames,exclusive:true },sound)? }
+        catch { auto.film.Error { message } => fail studio.Problem { message:message.clone() } }
+    let opened = std.perf.now_ns()
+    let drawn = 0u64
+    let last = 0u32
+    let error = try {
+        for i in 0..frames.to_u64() {
+            if i%8==0 && stopping(folder) { fail cancelled.clone() }
+            let before = std.perf.now_ns()
+            scene.film_frame(i,w,h,from)?
+            drawn += std.perf.now_ns()-before
+            movie.push()?
+            let percent = (movie.sent.to_u64()*100/frames.to_u64()).to_u32()
+            if folder!="" && percent>last {
+                last = percent
+                std.sys.Fs.write_atomic("$folder/progress",std.bytes.of_str("$percent"))?
+            }
+        }
+        while !movie.poll()? { if stopping(folder) { fail cancelled.clone() } }
+        ""
+    } catch {
+        studio.Problem { message } => message.clone()
+        auto.film.Error { message } => message.clone()
+        _ => "Could not update video progress."
+    }
+    if error!="" { auto.film.cancel(move movie); fail studio.Problem { message:move error } }
+    let encoded = std.perf.now_ns()
+    let codec = movie.encoder.clone()
+    let read = movie.read_ns
+    let write = movie.write_ns
+    try { let _ = auto.film.finish(move movie)? }
+    catch { auto.film.Error { message } => fail studio.Problem { message:message.clone() } }
+    let done = std.perf.now_ns()
+    let report = std.json.Writer.new()
+    report.begin_object()
+    report.field_str("file",output)
+    report.field_str("encoder",codec)
+    report.field_bool("cached",shape is .Some(_))
+    report.field_u64("frames",frames.to_u64())
+    report.field_u64("mix_ms",(mixed-start)/1000000)
+    report.field_u64("lights_ms",(lights-mixed)/1000000)
+    report.field_u64("open_ms",(opened-lights)/1000000)
+    report.field_u64("draw_ms",drawn/1000000)
+    report.field_u64("read_ms",read/1000000)
+    report.field_u64("write_ms",write/1000000)
+    report.field_u64("encoding_ms",(encoded-opened)/1000000)
+    report.field_u64("finish_ms",(done-encoded)/1000000)
+    report.field_u64("total_ms",(done-start)/1000000)
+    report.end_object()
+    std.json.Writer.finish(move report)
+}

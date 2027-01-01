@@ -1,0 +1,110 @@
+namespace window
+
+const COMPARE:u32=88; const KEEP:u32=89; const AGAIN:u32=90
+const BEFORE:u32=91; const AFTER:u32=92; const DISMISS:u32=93
+struct Audition {
+    saved:Vec<Thread>=[], selected:u64=0, seen:u64=0, index:u64=0, request:u32=0, visible:bool=false, kept:bool=false
+    spot:Option<studio.Spot> = .None
+    after:bool=false, playing:bool=false, resume:f64=0.0, running:bool=false
+    offset:f64=0.0, elapsed:f64=0.0, pcm:Vec<i16>=[]
+}
+fn Player.answer_panel(t:Player,k:auto.look.Look,mut v:ui.View<auto.look.Do>) {
+    let a = t.audition
+    if !a.visible || t.feedback.open || t.files.page || t.edit.open || t.mixer.open || a.index>=t.feedback.saved.remarks.len() { return }
+    let .Some(spot) = a.spot else { return }
+    let r = t.feedback.saved.remarks[a.index]
+    let width = (k.w-32.0).min(650.0)
+    auto.look.at(mut v,"response",(k.w-width)*0.5,height(k)-100.0) { mut v =>
+        auto.look.floats(mut v,"card",.Fixed(width),.Hug,auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT) { mut v =>
+            v.col("reply",ui.Box { w:.Fixed(width),h:.Hug,pad:ui.Insets.xy(14.0,11.0),gap:7.0 }) { mut v =>
+                v.row("who",ui.Box { align:.Center,gap:8.0 }) { mut v =>
+                    auto.look.words(mut v,"pin","№ ${a.index+1}   ${auto.time.clock(r.start,1)}",auto.look.type.STRONG,auto.look.color.mark())
+                    let words = auto.look.cut(mut v,r.reply,auto.look.type.BODY,width-160.0)
+                    auto.look.words(mut v,"reply",words,auto.look.type.BODY,auto.look.color.text())
+                    v.space()
+                    auto.look.small(mut v,k,"close",auto.look.icon.CLOSE,16.0,auto.look.color.ground(),action(DISMISS))
+                }
+                let line = auto.look.cut(mut v,spot.summary,auto.look.type.NOTE,width-32.0)
+                auto.look.words(mut v,"changed",line,auto.look.type.NOTE,if spot.outside>0 { auto.look.color.mark() } else { auto.look.color.soft() })
+                v.row("listen",ui.Box { h:.Fixed(32.0),gap:6.0,align:.Center }) { mut v =>
+                    for id in [BEFORE,AFTER,AGAIN,KEEP] {
+                        if id==AGAIN { v.space() }
+                        let name = if id==BEFORE { "Before" } else if id==AFTER { "After" } else if id==KEEP { "Keep" } else { "Try again" }
+                        let on = id==KEEP || (a.playing && id==if a.after { AFTER } else { BEFORE })
+                        auto.look.button(mut v,k,"choice$id",name,on,action(id))
+                        if id==AFTER && width>520.0 { auto.look.words(mut v,"key","C  ·  Compare",auto.look.type.NOTE,auto.look.color.soft()) }
+                    }
+                }
+            }
+        }
+    }
+}
+fn Player.back_to_song(mut t:Player) {
+    if !t.audition.playing { return }
+    t.audition.playing = false
+    t.time.go(t.audition.resume); t.time.playing = t.audition.running
+    t.threads = std.mem.replace(mut t.audition.saved,[]); t.pointer = Pointer {}; t.restart = true
+}
+fn Player.answers(mut t:Player,mut k:auto.look.Look,mut tracks:Vec<Recording>,work:std.sync.Channel<Render>) -> bool
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra } fails { studio.Problem } {
+    let path = t.feedback.path.clone()
+    let state = t.feedback.saved
+    let changed = false
+    if t.audition.seen!=state.revision {
+        t.audition.seen = state.revision
+        let selected = t.audition.selected
+        t.audition.selected = 0
+        for i in 0..state.remarks.len() {
+            if selected>0 && selected!=i+1 { continue }
+            let r = state.remarks[i]
+            if r.attempt==0 || (r.decision!="review" && r.decision!="kept") { continue }
+            let spot = studio.proposal(path,r.attempt)?
+            let kept = r.decision=="kept"
+            if (if kept { spot.revised.clone() } else { spot.original.clone() })!=t.feedback.stamp { continue }
+            if selected==0 && t.audition.spot is .Some(current) && current.revised==spot.revised && i==t.audition.index && t.audition.kept==kept { continue }
+            t.back_to_song()
+            t.audition.after = true; t.audition.index = i; t.audition.kept = kept; t.audition.visible = !kept
+            t.audition.spot = .Some(move spot); changed = true
+        }
+    }
+    let op = t.audition.request; t.audition.request = 0
+    if op==0 { return changed }
+    let i = t.audition.index
+    if i>=state.remarks.len() || t.audition.spot is .None { return changed }
+    let mark = state.remarks[i]
+    if op==DISMISS { t.back_to_song(); t.audition.visible = false; return true }
+    if op==COMPARE || op==BEFORE || op==AFTER {
+        let after = if op==COMPARE { !t.audition.after } else { op==AFTER }
+        let .Some(spot) = t.audition.spot else { return changed }
+        let pcm = studio.snippet(path,mark.attempt,after)?
+        let q = if after { studio.proposed_score(path,mark.attempt)? } else { t.p.clone() }
+        if !t.audition.playing { t.audition.saved = std.mem.replace(mut t.threads,[]); t.audition.resume = t.time.now; t.audition.running = t.time.playing }
+        t.audition.offset = spot.start; t.audition.elapsed = 0.0; t.audition.pcm = move pcm
+        t.audition.playing = true; t.audition.after = after; t.audition.visible = true
+        t.threads = strands(q); t.pointer = Pointer {}
+        t.time.go(spot.start); t.time.playing = true; t.restart = true
+        return true
+    }
+    t.back_to_song()
+    let choice = if op==KEEP { "kept" } else if op==AGAIN { "retry" } else { "undone" }
+    let saved = studio.decide(path,i,state,choice)?
+    if op==KEEP || t.audition.kept {
+        t.revise(mut tracks,studio.score_file(path)?,work)?
+    } else {
+        t.feedback.saved = saved.clone(); tracks[t.files.take].feedback = t.feedback.clone()
+        t.audition = Audition {}
+    }
+    if op==KEEP { k.tell("Change kept.","Undo",UNDO) }
+    else { k.tell(if op==AGAIN { "Sent back to try again." } else { "Original restored." },"",0) }
+    true
+}
+fn Player.accent(t:Player,e:Thread) -> bool {
+    if !t.audition.visible { return false }
+    let .Some(spot) = t.audition.spot else { return false }
+    if t.audition.playing && t.audition.after {
+        for n in spot.added { if n.part==e.part+1 && n.beat==e.start && n.key==e.key.to_u64() { return true } }
+    } else {
+        for n in spot.removed { if n.part==e.part+1 && n.beat==e.start && n.key==e.key.to_u64() { return true } }
+    }
+    false
+}

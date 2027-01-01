@@ -1,0 +1,439 @@
+namespace studio
+
+pub extern service Notice {
+    fn wait_for(file: [u8]) -> bool = "am_notice"
+}
+
+@derive(std.Json)
+pub struct Strike { part:u64, beat:f64, key:u64, velocity:u64, length:f64, technique:str }
+@derive(std.Json)
+pub struct Spot {
+    start:f64, end:f64, original:str, revised:str = "", explanation:str = "", summary:str = ""
+    removed:Vec<Strike> = [], added:Vec<Strike> = [], outside:u64 = 0, expression:u64 = 0
+}
+
+pub fn at_beat(p:Piece,t:f64) -> f64 {
+    let i = 0u64
+    while i+1<p.tempo.len() && seconds(p,p.tempo[i+1][0])<=t { i+=1 }
+    let row = p.tempo[i]
+    row[0]+(t-seconds(p,row[0]))*1000000.0*p.speed/row[1]
+}
+fn passage(p:Piece,r:Remark) -> Spot {
+    let a = if r.whole { 0.0 } else { at_beat(p,r.start) }
+    let b = if r.whole { p.length } else { at_beat(p,r.end) }
+    for target in r.targets { a = a.min(target.beat); b = b.max(target.beat) }
+    let width = 4.0; let after = 4.0
+    for row in p.meter {
+        if row[0]<=a { width = 4.0*row[1]/row[2] }
+        if row[0]<=b { after = 4.0*row[1]/row[2] }
+    }
+    Spot { start:seconds(p,(a-width).max(0.0)),end:seconds(p,b+after).min(seconds(p,p.length)),original:version(p) }
+}
+fn strike(part:Part,i:u64,j:u64) -> Strike {
+    let n = part.notes[j]
+    Strike { part:i+1,beat:n[0],key:n[1].to_u64(),velocity:n[3].to_u64(),length:n[2],technique:part.techniques[j].clone() }
+}
+fn within(p:Piece,r:Remark,n:Strike) -> bool {
+    if !r.targets.is_empty() {
+        for target in r.targets { if target.part==n.part && target.beat==n.beat { return true } }
+        return false
+    }
+    if !r.parts.is_empty() && !r.parts.contains(n.part) { return false }
+    if r.part!=0 && n.part!=r.part { return false }
+    if r.whole { return true }
+    let start = seconds(p,n.beat)
+    if r.end>r.start { return start>=r.start-0.0005 && start<r.end }
+    start<=r.start+0.0005 && seconds(p,n.beat+n.length)>r.start
+}
+// Keep unrelated controllers in the score comparison. CC11 shapes a
+// performance, so audit its points alongside note attacks.
+fn expression_rows(mut a:Part) -> Vec<Vec<f64>> {
+    let points:Vec<Vec<f64>> = []; let keep:Vec<Vec<f64>> = []
+    for row in a.cc {
+        if row[1]==11.0 { points.push(row.clone()) } else { keep.push(row.clone()) }
+    }
+    a.cc = move keep
+    points.sort_by { a,b =>
+        if a[0]<b[0] || (a[0]==b[0] && a[2]<b[2]) { .Less }
+        else if a[0]>b[0] || (a[0]==b[0] && a[2]>b[2]) { .Greater } else { .Equal }
+    }
+    move points
+}
+// An unchanged point outside the selection can still be reached by a
+// different ramp. Compare the two ends just outside the marked frames.
+fn expression_at(p:Piece,points:[Vec<f64>],frame:u64) -> f64 {
+    let previous = 0u64; let value = 127.0
+    for i in 0..points.len() {
+        let next = frames(seconds(p,points[i][0]))
+        if next>frame {
+            if i==0 { break }
+            return value+(points[i][2]-value)*(frame-previous).to_f64()/(next-previous).to_f64()
+        }
+        previous = next; value = points[i][2]
+    }
+    value
+}
+fn delta(mut spot:Spot,p:Piece,q:Piece,r:Remark) fails { Problem } {
+    let x = p.clone(); let y = q.clone()
+    for a in mut x.parts { a.notes = []; a.techniques = [] }
+    for a in mut y.parts { a.notes = []; a.techniques = [] }
+    let first = p.length; let last = 0.0f64
+    if x.parts.len()==y.parts.len() {
+        for i in 0..x.parts.len() {
+            if x.parts[i].cc==y.parts[i].cc { continue }
+            let a = expression_rows(mut x.parts[i]); let b = expression_rows(mut y.parts[i])
+            let before = spot.outside
+            for side in 0..2 {
+                let from = if side==0 { a.view_of() } else { b.view_of() }
+                let to = if side==0 { b.view_of() } else { a.view_of() }
+                let used = [false for j in 0..to.len()]
+                for point in from {
+                    let found = for j in 0..to.len() { if !used[j] && point==to[j] { break j } } else { to.len() }
+                    if found<to.len() { used[found] = true; continue }
+                    spot.expression+=1
+                    let at = seconds(p,point[0])
+                    if !r.targets.is_empty() || r.key<128 || (r.part!=0 && r.part!=i+1) || (!r.parts.is_empty() && !r.parts.contains(i+1)) ||
+                        (!r.whole && (at<r.start-0.0005 || at>r.end+0.0005)) { spot.outside+=1 }
+                    first = first.min(point[0]); last = last.max(point[0])
+                }
+            }
+            if before==spot.outside && !r.whole {
+                let start = frames(r.start); let end = frames(r.end)
+                if (start>0 && (expression_at(p,a,start-1)-expression_at(p,b,start-1)).abs()>0.000001) ||
+                    (end<frames(seconds(p,p.length)) && (expression_at(p,a,end)-expression_at(p,b,end)).abs()>0.000001) {
+                    spot.outside+=1
+                }
+            }
+        }
+    }
+    if write_piece(x)!=write_piece(y) { fail Problem { message:"The draft changes the arrangement, clock or mix. Keep those settings and edit only notes or expression (CC11)." } }
+    for i in 0..p.parts.len() {
+        let a = p.parts[i]; let b = q.parts[i]
+        if a.notes==b.notes && a.techniques==b.techniques { continue }
+        let matched = [false for j in 0..b.notes.len()]
+        let previous = 0u64
+        for j in 0..a.notes.len() {
+            let hit = for k in previous..b.notes.len() {
+                if !matched[k] && a.notes[j]==b.notes[k] && a.techniques[j]==b.techniques[k] { break k }
+            } else { b.notes.len() }
+            if hit<b.notes.len() {
+                previous = hit+1; matched[hit] = true
+            } else {
+                for k in 0..previous {
+                    if !matched[k] && a.notes[j]==b.notes[k] && a.techniques[j]==b.techniques[k] { fail Problem { message:"The order of unchanged notes changed. Keep the source order." } }
+                }
+                let n = strike(a,i,j)
+                if !within(p,r,n) || (!r.targets.is_empty() && !r.targets.contains(Focus { part:n.part,beat:n.beat,key:n.key })) || (r.key<128 && n.key!=r.key) { spot.outside+=1 }
+                spot.removed.push(move n)
+            }
+        }
+        for j in 0..b.notes.len() {
+            if matched[j] { continue }
+            let n = strike(b,i,j)
+            if !within(q,r,n) { spot.outside+=1 }
+            spot.added.push(move n)
+        }
+    }
+    let old = spot.removed.len(); let new = spot.added.len()
+    if old+new+spot.expression==0 { fail Problem { message:"No notes or expression changed. Check the draft and remark number." } }
+    if (r.key<128 || !r.targets.is_empty()) && new>old { spot.outside+=new-old }
+    if spot.outside>0 && spot.explanation.trim()=="" {
+        fail Problem { message:"${spot.outside} events outside the remark. Restore them or explain why in the last argument. Nothing was sent." }
+    }
+    // A requested reprise may be later than the original mark. Audition the
+    // changed passage, still identifying the source of the request.
+    if spot.outside>0 || spot.end-spot.start>12.0 {
+        for a in [spot.removed.clone(),spot.added.clone()] {
+            for n in a { first = first.min(n.beat); last = last.max(n.beat+n.length) }
+        }
+        let span = passage(p,Remark { start:seconds(p,first),end:seconds(p,last),part:r.part,whole:false,text:"",take:"" })
+        spot.start = span.start.max(seconds(p,first)-4.0); spot.end = span.end
+    }
+    spot.revised = version(q)
+    spot.summary = if old==1 && new==1 {
+        let a = spot.removed[0]; let b = spot.added[0]
+        let parts:Vec<str> = []
+        if a.key!=b.key { parts.push("${pitch_name(a.key)} → ${pitch_name(b.key)}") }
+        if a.velocity!=b.velocity { parts.push("velocity ${a.velocity} → ${b.velocity}") }
+        if a.beat!=b.beat { parts.push("beat ${display(a.beat)} → ${display(b.beat)}") }
+        if a.length!=b.length { parts.push("length ${display(a.length)} → ${display(b.length)}") }
+        if a.technique!=b.technique { parts.push("technique changed") }
+        std.text.join(parts,", ")
+    } else { "$old removed, $new added" }
+    if spot.expression>0 {
+        if old+new==0 { spot.summary = "Expression changed" } else { spot.summary.push(" · Expression changed") }
+    }
+    if spot.outside==0 { spot.summary.push(" · Rest of score unchanged") }
+    else { spot.summary.push(" · ${spot.outside} outside · ${spot.explanation}") }
+}
+
+pub fn answer_dir(path:str,id:u64) -> str { "$path.answer.$id" }
+
+fn direction(r:Remark,mix:str) -> str {
+    let text = std.text.ascii_lower_str(r.text)
+    if text.contains("from here") && r.end>r.start { return "A stretch has an end. Ask whether to continue to the end of the piece before extending the edit." }
+    if text.contains("softer") || text.contains("quieter") { return "Lower velocity for gentler attacks, CC11 for a sustained phrase. Restore expression at the end." }
+    if text.contains("busy") { return "Keep accents and the pulse. Remove weaker subdivisions first." }
+    if text.contains("jump") || text.contains("ugly") { return "Compare the marked pitch with its neighbours and the sounding harmony. Try the nearest chord tone." }
+    if text.contains("early") { return "Check the next downbeat. Delay the entrance without moving the backing." }
+    if text.contains("bass") { return "Check the instrument range and the root before doubling. Strengthen existing attacks first." }
+    if text.contains("sad") { return "Try a descending line or a suspension that resolves by step against the local harmony." }
+    if text.contains("again") || text.contains("repeat") { return "Keep the original. Find a later bar with compatible harmony and explain the new location." }
+    if mix=="rock" { return "Preserve the groove and backbeat. Change the fewest attacks that convey the request." }
+    "Keep the surrounding phrasing and harmony. Ask a short question if the intended change is unclear."
+}
+fn brief(mut w:std.json.Writer,c:Catalog,p:Piece,r:Remark,spot:Spot) {
+    w.field_str("edit_scope","Only the marked targets or attacks in remark [start,end) on the selected parts. Times in seconds, note positions in beats. The listening window is context only.")
+    w.field("tempo",p.tempo); w.field("meter",p.meter)
+    w.field_str("mix",p.mix); w.field_str("suggestion",direction(r,p.mix))
+    w.field_str("example","For a softer attack at velocity 80, change only that velocity to 64 in draft. Then answer with a short reply. CC11 expression is also allowed.")
+    w.key("instruments"); w.begin_array()
+    for i in 0..p.parts.len() {
+        let part = p.parts[i]
+        w.begin_object(); w.field_u64("part",i+1); w.field_str("instrument",part.instrument)
+        if instrument_index(c,part.instrument) is .Some(j) {
+            let inst = c.instruments[j]
+            w.field_str("family",inst.family)
+            if inst.drum && r.part==i+1 { w.field("hits",inst.hits) }
+            if inst.bounds.len()==2 { w.field("midi_range",inst.bounds); w.key("range"); w.begin_array(); for key in inst.bounds { w.str(pitch_name(key)) }; w.end_array() }
+        }
+        w.end_object()
+    }
+    w.end_array()
+    w.key("context_only"); w.begin_array()
+    for hit in sounding(p,spot.start,spot.end,.None,.None) {
+        let n = p.parts[hit.part].notes[hit.index]
+        w.begin_array(); w.u64(hit.part+1); w.f64(n[0]); w.str(pitch_name(n[1].to_u64())); w.f64(n[2]); w.u64(n[3].to_u64()); w.end_array()
+    }
+    w.end_array()
+    w.field_str("context_columns","part, beat, pitch, duration in beats, velocity")
+}
+fn next_song(folder:str) -> str needs { std.sys.Fs,Notice } fails { Problem } {
+    loop {
+        let paths = std.bytes.Bytes.with_capacity(256)
+        for file in files(folder)? {
+            let name = std.text.ascii_lower_str(file)
+            if name.ends_with(".d.ts") || (!name.ends_with(".ts") && !name.ends_with(".json") && !is_midi(name)) { continue }
+            let path = join(folder,file)
+            if is_folder(path) { continue }
+            let state = review(path,"",Review {})?
+            for m in state.remarks { if m.reply=="" { return path.clone() } }
+            paths.push_str("$path.review.${state.revision+1}"); paths.push_byte(0)
+        }
+        if paths.len()==0 { fail Problem { message:"Choose a folder containing a .ts, .json or .mid score." } }
+        if !Notice.wait_for(paths.view_of()) { fail Problem { message:"Cannot watch the song folder." } }
+    }
+}
+// A second mark may arrive while the clips are rendered. Preserve it,
+// but never publish over another answer or a newly kept score.
+fn pending_review(path:str,prior:Review,number:u64,stamp:str) -> Review needs { std.sys.Fs } fails { Problem } {
+    let current = review(path,"",prior)?
+    if number>current.remarks.len() || current.remarks[number-1].reply!="" || (current.version!="" && current.version!=stamp) {
+        fail Problem { message:"The review changed. Wait again for the next open remark." }
+    }
+    move current
+}
+fn spot_command(args:[str],c:Catalog) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra,Notice } fails { Problem } {
+    let wait = args[0]=="wait"
+    if (wait && args.len()!=3) || (!wait && (args.len()<6 || args.len()>7)) { fail Problem { message:help(args[0])? } }
+    let path = absolute(args[1])?
+    if wait && is_folder(path) { path = next_song(path)? }
+    let ts = std.text.ascii_lower_str(path).ends_with(".ts")
+    if (!ts && !std.text.ascii_lower_str(path).ends_with(".json") && !is_midi(path)) || is_folder(path) { fail Problem { message:"Choose a .ts, .json or .mid song." } }
+    let _ = read_bytes(path)?
+    let state = review(path,"",Review {})?
+    let number = if wait { 0u64 } else { std.num.parse_u64(args[2]) ?? 0u64 }
+    while wait {
+        for i in 0..state.remarks.len() {
+            if state.remarks[i].reply=="" { number = i+1; break }
+        }
+        if number>0 { break }
+        if !Notice.wait_for(std.bytes.of_str("$path.review.${state.revision+1}")) { fail Problem { message:"Cannot watch the song folder." } }
+        state = review(path,"",state)?
+    }
+    if number==0 || number>state.remarks.len() { fail Problem { message:"Choose the remark number from show." } }
+    let r = state.remarks[number-1]
+    if r.decision=="undone" || r.reply!="" { fail Problem { message:"This remark already has a reply." } }
+    let source = working_text(path,c)?
+    let p = if ts { typescript(source,c)? } else { read_piece(source)? }
+    let spot = passage(p,r)
+    if state.version!="" && state.version!=spot.original { fail Problem { message:"The source moved since this review. Ask for a new remark." } }
+    let w = std.json.Writer.new(); w.begin_object(); w.field_str("song",path); w.field_u64("number",number); w.field("remark",r)
+
+    if r.part>p.parts.len() || r.start<0.0 || r.end<r.start || spot.start>=spot.end { fail Problem { message:"Check the remark time and part." } }
+    if r.part!=0 { w.field_str("part",part_label(p,r.part-1)) }
+    let ext = if ts { "ts" } else { "json" }
+    if wait {
+        let dir = new_folder("",args[2])?
+        let draft = "$dir/draft.$ext"
+        save_text(draft,source)?
+        save_text("$draft.origin",spot.original)?
+        w.field_str("draft",draft)
+        if !r.whole { spot.start = spot.start.max(r.start-4.0) }
+        spot.end = spot.end.min(spot.start+12.0)
+        brief(mut w,c,p,r,spot)
+        w.field_str("clarify","reply $path $number 'Your question'")
+        w.key("notes"); w.begin_array()
+        for hit in remark_notes(p,r) { match_note(mut w,p,hit,true) }
+        w.end_array()
+        let a = preview(p,spot.start,.Some(spot.end))?
+        save_new("$dir/with.wav",wave(a.audio,2,24))?
+        w.field_str("with","$dir/with.wav")
+        if r.part>0 || !r.parts.is_empty() || !r.targets.is_empty() {
+            let q = p.clone()
+            for i in 0..q.parts.len() {
+                if r.part==i+1 || r.parts.contains(i+1) { q.parts[i].mute = true }
+                for target in r.targets { if target.part==i+1 { q.parts[i].mute = true } }
+            }
+            for i in 0..q.parts.len() { if q.parts[i].mute { a.dry[i] = [] } }
+            let (b,_) = sum_preview(q,a.library,a.options,window(q,a.options)?,a.dry,a.dry.len(),[])?
+            save_new("$dir/without.wav",wave(b,2,24))?
+            w.field_str("without","$dir/without.wav")
+        }
+        if r.decision!="working" {
+            state = pending_review(path,state,number,spot.original)?
+            state.remarks[number-1].decision = "working"
+            let _ = post(path,spot.original,state)?
+        }
+        w.field_str("next","answer $path $number $draft NEW_DIR 'What changed' [reason for changes outside the mark]")
+    } else {
+        if args[5].trim()=="" || !std.text.ascii_lower_str(args[3]).ends_with(".$ext") { fail Problem { message:"Use a draft in the source format and a short reply." } }
+        let base = "${args[3]}.origin"
+        if (try { std.sys.Fs.stat(base)?.kind==.File } catch { _ => false }) && read_text(base)?!=spot.original {
+            fail Problem { message:"The score changed since this draft. Wait again for a fresh draft." }
+        }
+        let text = read_text(args[3])?
+        let q = if ts { typescript(text,c)? } else { read_piece(text)? }
+        if args.len()==7 { spot.explanation = args[6].clone() }
+        delta(mut spot,p,q,r)?
+        spot.end = spot.end.min(spot.start+12.0)
+        let a = preview(p,spot.start,.Some(spot.end))?
+        let b = preview(q,spot.start,.Some(spot.end))?
+        let gains = match_pair(a.audio,b.audio)?
+        w.field_f64("before_gain",gains[0]); w.field_f64("after_gain",gains[1])
+        let dir = new_folder("",args[4])?
+        let before = wave(a.audio,2,16,gains[0]); let after = wave(b.audio,2,16,gains[1])
+        save_new("$dir/before.wav",before)?; save_new("$dir/after.wav",after)?
+        w.field_str("before","$dir/before.wav"); w.field_str("after","$dir/after.wav")
+        state = pending_review(path,state,number,spot.original)?
+        let id = state.revision+1
+        while is_folder(answer_dir(path,id)) { id+=1 }
+        let dest = new_folder("",answer_dir(path,id))?
+        save_text("$dest/original",source)?; save_text("$dest/revised",text)?
+        save_text("$dest/spot",std.json.encode(spot))?
+        save_new("$dest/before.wav",before)?; save_new("$dest/after.wav",after)?
+        if working_text(path,c)?!=source { fail Problem { message:"The score changed. Reopen the remark." } }
+        state = pending_review(path,state,number,spot.original)?
+        state.remarks[number-1].reply = args[5].clone(); state.remarks[number-1].attempt = id
+        state.remarks[number-1].decision = "review"
+        let _ = post(path,spot.original,state)?
+    }
+    w.field("spot",spot); w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+pub fn proposal(path:str,id:u64) -> Spot needs { std.sys.Fs } fails { Problem } {
+    std.json.decode<Spot>(read_text("${answer_dir(path,id)}/spot")?) ?? fail Problem { message:"Cannot read the comparison. Ask for another take." }
+}
+pub fn snippet(path:str,id:u64,after:bool) -> Vec<i16> needs { std.sys.Fs } fails { Problem } {
+    let side = if after { "after" } else { "before" }
+    let data = read_bytes("${answer_dir(path,id)}/$side.wav")?
+    if data.len()<=44 || data.len()%4!=0 { fail Problem { message:"Incomplete comparison audio." } }
+    let pcm:Vec<i16> = []
+    for i in 0..(data.len()-44)/2 {
+        let n = data[44+i*2].to_i32()+256*data[45+i*2].to_i32()
+        pcm.push((if n>=32768 { n-65536 } else { n }).to_i16())
+    }
+    pcm
+}
+pub fn proposed_score(path:str,id:u64) -> Piece needs { std.sys.Fs,std.sys.Process,std.sys.Env } fails { Problem } {
+    let text = read_text("${answer_dir(path,id)}/revised")?
+    let p = if std.text.ascii_lower_str(path).ends_with(".ts") { typescript(text,catalog()?)? } else { read_piece(text)? }
+    if version(p)!=proposal(path,id)?.revised { fail Problem { message:"The draft has changed. Ask for another take." } }
+    p
+}
+pub fn decide(path:str,index:u64,r:Review,choice:str) -> Review needs { std.sys.Fs,std.sys.Process,std.sys.Env } fails { Problem } {
+    let next = review(path,"",r)?
+    if next.revision!=r.revision || index>=r.remarks.len() { fail Problem { message:"Review changed. Check the latest reply." } }
+    let mark = r.remarks[index]
+    if (mark.decision!="review" || (choice!="kept" && choice!="undone" && choice!="retry")) && !(mark.decision=="kept" && choice=="undone") {
+        fail Problem { message:"This proposal has already been decided." }
+    }
+    let dir = answer_dir(path,mark.attempt)
+    let spot = proposal(path,mark.attempt)?
+    let undo = mark.decision=="kept"
+    let stamp = if undo { spot.revised.clone() } else { spot.original.clone() }
+    let prior = if undo { "revised" } else { "original" }
+    let text = read_text("$dir/$prior")?
+    if choice=="kept" || undo {
+        let new = if undo { read_text("$dir/original")? } else { read_text("$dir/revised")? }
+        let p = if std.text.ascii_lower_str(path).ends_with(".ts") { typescript(new,catalog()?)? } else { read_piece(new)? }
+        stamp = if undo { spot.original.clone() } else { spot.revised.clone() }
+        if version(p)!=stamp || working_text(path,catalog()?)?!=text { fail Problem { message:"The song changed on disk. Nothing was replaced." } }
+        let state = working(path)?
+        if undo && state.back.is_empty() && !is_midi(path) {
+            // The step before the first edit. It goes to what can be done again,
+            // ahead of the edits that were already undone.
+            let old = state.head.clone()
+            let was = if old=="" {
+                preserve(path,if std.text.ascii_lower_str(path).ends_with(".ts") { typescript(text,catalog()?)? } else { read_piece(text)? })?
+            } else { old.clone() }
+            state.forth.push(Point { what:"Edit",stamp:move was,time:spot.start })
+            state.balance = false
+            state.head = preserve(path,p)?
+            // Keeping it wrote the song's own file, so that goes back too.
+            if old==state.original {
+                try { std.sys.Fs.write_atomic(path,std.bytes.of_str(new))? } catch { _ => fail Problem { message:"Cannot restore this version. Nothing was replaced." } }
+                state.original = state.head.clone(); state.source = source_id(new)
+            }
+            publish_work(path,state,old)?
+        } else if state.head!="" {
+            let old = state.head.clone()
+            state.balance = false
+            state.back.push(Point { what:"Edit",stamp:old.clone(),time:spot.start })
+            state.forth = []
+            state.head = preserve(path,p)?
+            publish_work(path,state,old)?
+        } else if is_midi(path) {
+            // The MIDI file stays as it is. The change goes into its working copy.
+            let was = original_file(path,catalog()?)?; let first = preserve(path,was)?
+            publish_work(path,Working { original:first.clone(),head:preserve(path,p)?,source:source_id(source_of(path)),back:[Point { what:"Edit",stamp:first.clone(),time:spot.start }] },"")?
+        } else { try { std.sys.Fs.write_atomic(path,std.bytes.of_str(new))? } catch { _ => fail Problem { message:"Cannot save this version. Both takes are still available." } } }
+    }
+    // Sibling drafts were compared with the previous mix. Put their
+    // requests back in the queue instead of silently losing their pins.
+    if choice=="kept" || undo {
+        for i in 0..next.remarks.len() {
+            if i!=index && next.remarks[i].decision=="review" {
+                next.remarks[i].reply = ""; next.remarks[i].decision = "retry"; next.remarks[i].attempt = 0
+            }
+        }
+    }
+    next.remarks[index].decision = choice.clone()
+    next.approved = false
+    if choice=="retry" { next.remarks[index].reply = ""; next.remarks[index].attempt = 0 }
+    post(path,stamp,next)?
+}
+pub fn bar_at(p:Piece,b:f64) -> u64 {
+    let bar=1u64; let start=0.0f64; let width=4.0f64
+    for row in p.meter {
+        if row[0]>b { break }
+        bar+=std.f64.ceil((row[0]-start)/width).to_u64()
+        start=row[0]; width=4.0*row[1]/row[2]
+    }
+    bar+((b-start)/width).to_u64()
+}
+
+fn remark_notes(p:Piece,r:Remark) -> Vec<MatchNote> {
+    let part:Option<u64> = if r.part==0 { .None } else { .Some(r.part-1) }
+    let found:Vec<MatchNote> = []
+    let a = if r.targets.is_empty() { r.start } else { 0.0 }
+    let b = if r.targets.is_empty() { r.end.max(r.start+0.001) } else { seconds(p,p.length) }
+    for hit in sounding(p,a,b,part,if r.key<128 { .Some(r.key) } else { .None }) {
+        let n = p.parts[hit.part].notes[hit.index]
+        if !r.targets.is_empty() && !r.targets.contains(Focus { part:hit.part+1,beat:n[0],key:n[1].to_u64() }) { continue }
+        if !r.parts.is_empty() && !r.parts.contains(hit.part+1) { continue }
+        if within(p,r,strike(p.parts[hit.part],hit.part,hit.index)) { found.push(hit) }
+    }
+    found
+}

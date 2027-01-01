@@ -1,0 +1,218 @@
+namespace window
+
+@derive(std.Json)
+struct Layer { base:f64, pan:f64, scale:f64, first:u64 = 0, count:u64 = 0, audible:bool = true }
+@derive(std.Json)
+// `room` is how far the finished mix stays from its loudness and its ceiling.
+struct Layers { stamp:str, parts:Vec<Layer>, digest:str = "", room:Vec<f64> = [] }
+
+fn prepare_layers(path:str,p:studio.Piece,looping:bool,queue:std.sync.Channel<Prepare>)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra } fails { studio.Problem } {
+    studio.all_here(p)?
+    let plan = studio.monitor_layers(p,looping,queue)?
+    let stamp = studio.version(p)
+    let prefix = if looping { "$path.loop-layers1" } else { "$path.layers1" }
+    let parts:Vec<Layer> = []
+    let solo = false
+    for a in p.parts { solo = solo || a.solo }
+    for i in 0..p.parts.len() {
+        if queue.is_closed() || queue.len()>0 { return }
+        let (pcm,scale,pan) = plan.part(i)?
+        if !store_mix("$prefix.$i",stamp,pcm) { fail studio.Problem { message:"Could not cache the live mix for $path." } }
+        parts.push(Layer { base:p.parts[i].gain,pan,scale,audible:!p.parts[i].mute && (!solo || p.parts[i].solo) })
+    }
+    let text = std.json.encode(Layers { stamp:move stamp,parts:move parts,room:[plan.room[0],plan.room[1]] })
+    try { std.sys.Fs.write_atomic(prefix,std.bytes.of_str(text))? }
+    catch { _ => fail studio.Problem { message:"Could not save the layer index for $path." } }
+}
+
+// A revision identifies the arrangement. Moving a fader does not change it.
+struct Monitor {
+    master:f64 = 0.0, room:[f64;2] = [0.0,0.0], where:Vec<u64> = []
+    serial:u64 = 0, reset:bool = true, loaded:bool = false, sent:bool = false
+    exchange:bool = false, asked:bool = false, active:bool = false
+    failed:bool = false, dragging:bool = false
+    parts:Vec<Layer> = []
+}
+struct Prepare { serial:u64, path:str, piece:studio.Piece, looping:bool, frames:u64, opening:bool = false, original:str = "" }
+struct Prepared { room:Vec<f64> = [], serial:u64, parts:Vec<Layer> = [], sources:Vec<auto.audio.Source> = [], error:str = "" }
+fn Prepared.free(mut ready:Prepared) needs { auto.audio.Sources } {
+    for s in mut ready.sources { s.release() }
+    ready.sources = []
+}
+fn cached_layers(j:Prepare,prefix:str) -> Option<Prepared> needs { auto.audio.Sources,std.sys.Fs } {
+    let index = try { std.json.decode<Layers>(std.sys.Fs.read_text(prefix)?)? } catch { _ => return .None }
+    if index.stamp!=(if j.original!="" { j.original } else { studio.version(j.piece) }) || index.parts.len()!=j.piece.parts.len() { return .None }
+    let ready = Prepared { serial:j.serial,room:index.room.clone(),parts:move index.parts }
+    for i in 0..ready.parts.len() {
+        let .Some(s) = auto.audio.prepare_file(std.bytes.of_str("$prefix.$i.listen1"),std.bytes.of_str(index.stamp),j.frames) else {
+            ready.free(); return .None
+        }
+        ready.sources.push(move s)
+    }
+    .Some(move ready)
+}
+fn opening_layers(j:Prepare) -> Option<Prepared> needs { auto.audio.Sources,std.sys.Fs,std.sys.Process,auto.formats.Reader } {
+    if j.looping { return .None }
+    let stamp = if j.original!="" { j.original.clone() } else { studio.version(j.piece) }
+    let from = packed(j.path,stamp)
+    let index = try { std.json.decode<Layers>(std.sys.Fs.read_text("$from.full-layers1")?)? } catch { _ => return .None }
+    if index.stamp!=stamp || index.parts.len()!=j.piece.parts.len() { return .None }
+    let ready = Prepared { serial:j.serial,parts:move index.parts }
+    for i in 0..ready.parts.len() {
+        let n = std.num.min(j.frames,192000u64)
+        let b = ready.parts[i]
+        let pcm = if b.count==0 || b.first>=n { Vec.filled(n*2,0i16) } else {
+            let .Some(x) = lossless("$from.layers1.$i.start.flac",n) else { ready.free(); return .None }
+            move x
+        }
+        let .Some(s) = auto.audio.prepare(pcm) else { ready.free(); return .None }
+        ready.sources.push(move s)
+    }
+    .Some(move ready)
+}
+
+// The ceiling decides how much louder a mix can get. Measure it once and keep it.
+fn measure(j:Prepare,prefix:str) -> Option<Vec<f64>> needs { std.sys.Fs } {
+    let stamp = if j.original!="" { j.original.clone() } else { studio.version(j.piece) }
+    let bytes = try { std.sys.Fs.read("${j.path}.listen1")? } catch { _ => return .None }
+    if bytes.len()<68 || bytes.len()!=64+4*j.frames { return .None }
+    for i in 0..64u64 { if bytes[i]!=stamp.byte(i) { return .None } }
+    let audio = Vec.filled(2*j.frames,0.0f32)
+    for i in 0..audio.len() {
+        let x = bytes[64+2*i].to_i32()+256*bytes[65+2*i].to_i32()
+        audio[i] = (if x>=32768 { x-65536 } else { x }).to_f32()/32768.0
+    }
+    let room = studio.headroom(audio,j.piece)
+    try {
+        let index = std.json.decode<Layers>(std.sys.Fs.read_text(prefix)?)?
+        index.room = [room[0],room[1]]
+        if index.stamp==stamp { std.sys.Fs.write_atomic(prefix,std.bytes.of_str(std.json.encode(index)))? }
+    } catch { _ => () }
+    .Some([room[0],room[1]])
+}
+
+fn monitor_worker(queue:std.sync.Channel<Prepare>,out:std.sync.Channel<Prepared>)
+    needs { auto.audio.Sources,std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra } {
+    loop {
+        let j = try { queue.recv()? } catch { _ => break }
+        if queue.is_closed() { break }
+        if queue.len()>0 { continue }
+        let prefix = if j.looping { "${j.path}.loop-layers1" } else { "${j.path}.layers1" }
+        if j.opening {
+            if opening_layers(j) is .Some(head) { let _ = out.send(move head) }
+            else { let _ = out.send(Prepared { serial:j.serial,error:"Opening parts unavailable." }) }
+            continue
+        }
+        let cached = cached_layers(j,prefix)
+        if cached is .None {
+            try { prepare_layers(j.path,j.piece,j.looping,queue)? }
+            catch { studio.Problem { message } => {
+                if queue.is_closed() || queue.len()>0 { continue }
+                let _ = out.send(Prepared { serial:j.serial,error:message.clone() }); continue
+            } }
+            if queue.is_closed() || queue.len()>0 { continue }
+            cached = cached_layers(j,prefix)
+        }
+        if cached is .Some(result) {
+            // The parts first: measuring the whole mix takes a moment.
+            let known = result.room.len()==2
+            let _ = out.send(move result)
+            if !known && !j.looping && queue.len()==0 && measure(j,prefix) is .Some(room) { let _ = out.send(Prepared { serial:j.serial,room:move room }) }
+        }
+        else { let _ = out.send(Prepared { serial:j.serial,error:"Could not read the live parts." }) }
+    }
+}
+fn Monitor.levels(m:Monitor,mix:auto.audio.Mix,p:studio.Piece) -> bool needs { auto.audio.Device } {
+    if m.parts.is_empty() || (m.where.is_empty() && m.parts.len()!=p.parts.len()) || (!m.where.is_empty() && m.where.len()!=m.parts.len()) { return false }
+    let whole = studio.db(studio.overall(p.master-m.master,m.room)).to_f32()
+    let solo = false
+    for a in p.parts { solo = solo || a.solo }
+    for i in 0..m.parts.len() {
+        let b = m.parts[i]; let j = if m.where.is_empty() { i } else { m.where[i] }
+        let g = if j<p.parts.len() { studio.live_gain(p.parts[j],solo,b.base,b.pan,b.scale) } else { [0.0f32,0.0] }
+        if !mix.gain(i.to_u32(),g[0]*whole,g[1]*whole) { return false }
+    }
+    true
+}
+fn Player.monitor_tick(mut t:Player,mut mix:auto.audio.Mix,track:Recording,mut k:auto.look.Look,queue:std.sync.Channel<Prepare>,out:std.sync.Channel<Prepared>)
+    needs { auto.audio.Device,auto.audio.Sources } {
+    if t.monitor.reset { mix.release(); t.monitor.reset = false }
+    while out.len()>0 {
+        let ready = try { out.recv()? } catch { _ => break }
+        if ready.serial!=t.monitor.serial { ready.free(); continue }
+        if ready.error!="" { t.monitor.failed = true; if ready.error!=studio.AWAY { k.keep(ready.error) }; continue }
+        if ready.room.len()==2 { t.monitor.room = [ready.room[0],ready.room[1]]; t.monitor.asked = t.monitor.asked || t.monitor.active }
+        if ready.parts.is_empty() { continue }
+        let ok = true
+        while !ready.sources.is_empty() {
+            let s = try { ready.sources.pop()? } catch { _ => break }
+            if !mix.attach_at(ready.sources.len().to_u32(),0,move s) { ok = false; break }
+        }
+        ready.free()
+        if ok { t.monitor.parts = move ready.parts; t.monitor.asked = t.monitor.asked || t.monitor.active }
+        else { t.monitor.failed = true; k.keep("Could not attach all the live parts.") }
+    }
+    if t.audition.playing || (t.listen_state.partial && !track.bundled) || (t.listen_state.waiting && !t.listen_state.ready) { return }
+    let frames = if track.pcm.is_empty() { track.stream_frames } else { track.pcm.len()/2 }
+    if frames==0 { return }
+    if !t.monitor.loaded || t.monitor.exchange {
+        let was = t.monitor.loaded
+        let ok = if track.pcm.is_empty() {
+            mix.exact_file(std.bytes.of_str("${track.stream_path}.listen1"),std.bytes.of_str(track.stream_stamp),frames)
+        } else { mix.exact(track.pcm) }
+        if !ok { mix.release(); t.monitor.loaded = false; return }
+        t.monitor.loaded = true; t.monitor.exchange = false; t.monitor.active = false
+        if was { t.restart = false } else { t.restart = true }
+    }
+    if !t.monitor.sent && (!t.listen_state.waiting || (track.bundled && t.listen_state.partial)) && track.path!="" && !mix.player.mute {
+        t.monitor.sent = true
+        let piece = if track.bundled { track.base.clone() } else { track.mix.score.clone() }
+        t.monitor.master = piece.master
+        t.monitor.where = if track.bundled { studio.balance_map(t.p,track.base) ?? [] } else { [] }
+        let _ = queue.send(Prepare { serial:t.monitor.serial,path:track.path.clone(),piece:move piece,looping:t.looped,frames,opening:t.listen_state.partial,original:if track.bundled { track.original.clone() } else { "" } })
+    }
+    if t.monitor.failed { t.monitor.asked = false }
+    if t.monitor.asked && !t.monitor.parts.is_empty() {
+        if track.bundled && t.feedback.stamp==track.original && !t.monitor.dragging && t.mixer.drag==0 {
+            let _ = mix.live(false); t.monitor.active = false; t.monitor.asked = false
+        } else if t.monitor.levels(mix,t.p) && (t.monitor.active || mix.live(true)) {
+            t.monitor.active = true; t.monitor.asked = false
+        } else { t.monitor.asked = false; k.keep("The live mix is unavailable. Playing the finished recording.") }
+    }
+    if t.monitor.asked && t.monitor.sent { k.again(12) }
+}
+
+// Silent integration probe. Exercise the same gain calculation and device
+// crossfade as the window without opening a speaker or a display.
+fn verify_layers(path:str,p:studio.Piece,queue:std.sync.Channel<Prepare>,out:std.sync.Channel<Prepared>) -> bool
+    needs { auto.audio.Device,auto.audio.Sources } {
+    let frames = frames_of(p)
+    let stamp = studio.version(p)
+    let mix = auto.audio.Mix {}
+    if !mix.exact_file(std.bytes.of_str("$path.listen1"),std.bytes.of_str(stamp),frames) { return false }
+    let _ = queue.send(Prepare { serial:1,path:path.clone(),piece:p.clone(),looping:false,frames })
+    let ready = try { out.recv()? } catch { _ => { mix.release(); return false } }
+    let monitor = Monitor { master:p.master,parts:std.mem.replace(mut ready.parts,[]) }
+    let ok = ready.error=="" && !ready.sources.is_empty()
+    while !ready.sources.is_empty() {
+        let s = try { ready.sources.pop()? } catch { _ => break }
+        if !mix.attach_at(ready.sources.len().to_u32(),0,move s) { ok = false; break }
+    }
+    ready.free()
+    let original = Vec.filled(9600,0i16)
+    let changed = Vec.filled(9600,0i16)
+    let back = Vec.filled(9600,0i16)
+    let at = std.num.min(24000u64,frames/2)
+    let quiet = p.clone()
+    for a in mut quiet.parts { a.gain -= 12.0 }
+    ok = ok && mix.capture(mut original,at,true) && monitor.levels(mix,quiet) && mix.live(true)
+    ok = ok && mix.capture(mut changed,at,false) && mix.live(false) && mix.capture(mut back,at,false)
+    let peak = 0.0f64
+    for i in 480..original.len() {
+        peak = peak.max(original[i].to_f64().abs())
+        if back[i]!=original[i] || (changed[i].to_f64()-original[i].to_f64()*0.25118864315).abs()>5.0 { ok = false }
+    }
+    mix.release()
+    ok && peak>32.0
+}

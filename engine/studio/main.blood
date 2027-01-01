@@ -1,0 +1,122 @@
+namespace studio
+
+fn wave(y: [f32], channels: u64, bits: u64, gain: f64 = 1.0) -> Vec<u8> {
+    let stride = bits/8
+    let size = y.len()*stride
+    let w = std.bytes.Bytes.with_capacity(44+size)
+    w.push_str("RIFF")
+    w.push_u32_le((36+size+size%2).to_u32())
+    w.push_str("WAVEfmt ")
+    w.push_u32_le(16)
+    w.push_u16_le(if bits==32 { 3u16 } else { 1u16 })
+    w.push_u16_le(channels.to_u16())
+    w.push_u32_le(48000)
+    w.push_u32_le((48000*stride*channels).to_u32())
+    w.push_u16_le((stride*channels).to_u16())
+    w.push_u16_le(bits.to_u16())
+    w.push_str("data")
+    w.push_u32_le(size.to_u32())
+    for x in y {
+        if bits==32 { w.push_u32_le(x.to_bits()) }
+        else if bits==16 {
+            let v = (x.to_f64()*gain*32768.0).round_ties_even().to_i64()
+            w.push_u16_le(((v+65536)%65536).to_u16())
+        } else {
+            let v = ((x.to_f64()*gain*2147483648.0).round_ties_even()/256.0).floor().to_i64()
+            w.push_u24_le(((v+16777216)%16777216).to_u32())
+        }
+    }
+    if size%2!=0 { w.push_byte(0) }
+    std.bytes.Bytes.into_vec(move w)
+}
+
+fn save_new(path: str, data: [u8]) needs { std.sys.Fs } fails { Problem } {
+    try {
+        let fd = std.sys.Fs.open(path,.CreateNew)?
+        let written = try std.sys.Fs.write_all(fd,data)
+        std.sys.Fs.close(move fd)?
+        written?
+    } catch { _ => fail Problem { message:"Cannot create $path. Choose an unused, writable path." } }
+}
+
+fn write_mix(path: str, mix: Mix, looping: bool) needs { std.sys.Fs } fails { Problem } {
+    for s in mix.stems {
+        save_new("$path/${s.name}",wave(s.audio,mix.channels,if looping { 16u64 } else { 32u64 }))?
+    }
+    save_new("$path/mix.wav",wave(mix.audio,mix.channels,if looping { 16u64 } else { 24u64 }))?
+}
+
+// Words the program answers in the terminal. Anything else opens the window.
+pub fn answers(args: [str]) -> bool {
+    if args.is_empty() { return false }
+    if listed(["mcp","--help","-h","--version","bounce","mix"],args[0]) { return true }
+    for op in operations() { if op.name==args[0] { return true } }
+    false
+}
+
+pub fn run(args: [str]) -> u8
+    needs { std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra,Notice,std.sys.Clock,auto.fetch.Web }
+    fails { std.sys.IoError, std.Malformed } {
+    if args.len()==1 && args[0]=="mcp" {
+        try { serve()? } catch {
+            mcp.Error { message,.. } => { std.sys.Stdio.eprintln(message); return 1 },
+            mcp.stdio.Error { message,.. } => { std.sys.Stdio.eprintln(message); return 1 }
+        }
+        return 0
+    }
+    if args.is_empty() || (args[0]!="bounce" && args[0]!="mix") {
+        let result = try { command(args)? } catch { Problem { message } => {
+            std.sys.Stdio.eprintln("automusic: $message")
+            return 1
+        } }
+        std.sys.Stdio.write_out(result)?
+        if !args.is_empty() && ambiguous(args[0],result) { std.sys.Stdio.eprintln("Choose one note with --part and --note."); return 1 }
+        if !result.ends_with("\n") { std.sys.Stdio.write_out("\n")? }
+        return 0
+    }
+    if args.len()<3 || (args[0]!="bounce" && !(args[0]=="mix" && args.len()==4)) {
+        std.sys.Stdio.eprintln("Usage: bounce PIECE NEW.wav")
+        return 2
+    }
+    let times: Vec<u64> = []
+    let cached: Option<Library> = .None
+    let source = ""
+    for i in 2..args.len() {
+        let start = std.perf.now_ns()
+        let text = std.sys.Fs.read_text(args[1])?
+        let p = try { read_piece(text)? } catch { Problem { message } => {
+            std.sys.Stdio.eprintln(message)
+            return 1
+        } }
+        let y = try {
+            if source!=text {
+                if args[0]=="bounce" { window(p,Options {})? }
+                let c = catalog()?
+                expand_score(mut c,p)?
+                gather(c,p)?
+                let maps = banks(c,p)?
+                cached = .Some(prepare(p,move maps)?)
+                source = text.clone()
+            }
+            let lib = cached ?? fail Problem { message:"Empty score." }
+            if args[0]=="mix" {
+                let options = try { std.json.decode<Options>(args[3])? } catch { _ => fail Problem { message:"Bad mix options." } }
+                let m = mixdown(p,lib,options)?
+                write_mix(args[2],m,options.looping)?
+                return 0
+            }
+            render(p,lib)?
+        } catch { Problem { message } => {
+            std.sys.Stdio.eprintln(message)
+            return 1
+        } }
+        let out = wave(y,2,24)
+        let fd = std.sys.Fs.open(args[i],.CreateNew)?
+        let written = try std.sys.Fs.write_all(fd,out)
+        std.sys.Fs.close(move fd)?
+        written?
+        times.push(std.perf.now_ns()-start)
+    }
+    std.sys.Stdio.write_out("${std.json.encode(times)}\n")?
+    0
+}

@@ -1,0 +1,92 @@
+namespace window
+
+// Pieces without a folder of their own live here, next to the list of projects.
+fn home() -> Option<str> needs { std.sys.Env } {
+    let root = studio.parent(auto.projects.path()) ?? return .None
+    .Some(studio.join(root,"Automusic"))
+}
+fn folder_here(path:str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind==.Dir } catch { _ => false } }
+
+// The songs that came with Automusic are read only. The first start puts a copy
+// of each in the folder above, where faders, remarks and edits can be kept. A
+// song someone deletes stays away. Their sound stays in the package.
+fn at_home() -> Option<str> needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { studio.Problem } {
+    let dir = home() ?? return .None
+    let songs = studio.resource("songs")?
+    let done = studio.join(dir,".songs")
+    if folder_here(songs) && !(try { std.sys.Fs.exists(done)? } catch { _ => true }) {
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            for file in std.sys.Fs.list(songs)? {
+                if !file.name.ends_with(".ts") && !file.name.ends_with(".lights1") && !file.name.ends_with(".review.1") { continue }
+                let to = studio.join(dir,file.name)
+                if std.sys.Fs.exists(to)? { continue }
+                std.sys.Fs.write_atomic(to,std.sys.Fs.read(studio.join(songs,file.name))?)?
+            }
+            std.sys.Fs.write_atomic(done,std.bytes.of_str(studio.VERSION))?
+        } catch { _ => fail studio.Problem { message:"Cannot put the songs in $dir. Check the folder and the free space." } }
+    }
+    if folder_here(dir) { .Some(dir) } else { .None }
+}
+
+// Where the lossless parts of this exact version lie: beside the song, or in
+// the package. Empty when it has none.
+fn packed(path:str,stamp:str) -> str needs { std.sys.Fs,std.sys.Process } {
+    if stamp=="" { return "" }
+    if (try { std.sys.Fs.read_text("$path.flac-stamp")? } catch { _ => "" })==stamp { return path.clone() }
+    let song = try { studio.join(studio.resource("songs")?,studio.file_name(path) ?? "") } catch { _ => return "" }
+    if (try { std.sys.Fs.read_text("$song.flac-stamp")? } catch { _ => "" })==stamp { song } else { "" }
+}
+
+// A song that came with its parts sounds right without any recordings, also
+// with the faders moved: this is the same sum that plays. None when anything
+// else was changed.
+fn heard(path:str,p:studio.Piece) -> Option<studio.Timeline>
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,auto.formats.Reader } {
+    if path=="" { return .None }
+    let base = try { studio.original_score(path)? } catch { _ => return .None }
+    let stamp = studio.version(base); let from = packed(path,stamp)
+    if from=="" { return .None }
+    let .Some(where) = studio.balance_map(p,base) else { return .None }
+    let index = try { std.json.decode<Layers>(std.sys.Fs.read_text("$from.full-layers1")?)? } catch { _ => return .None }
+    if index.stamp!=stamp || index.parts.len()!=base.parts.len() { return .None }
+    let frames = frames_of(p); let same = studio.sounds_same(p,base)
+    let solo = false
+    for a in p.parts { solo = solo || a.solo }
+    let sum = Vec.filled(2*frames,0.0f64)
+    // A new overall level meets the same ceiling as in a full render.
+    let whole = if p.master==base.master { 1.0f64 } else {
+        let .Some(first) = heard(path,base) else { return .None }
+        studio.db(studio.overall(p.master-base.master,studio.headroom(first.audio,base)))
+    }
+    let mix = studio.score_only(p)
+    for a in p.parts { mix.dry.push([]) }
+    for i in 0..base.parts.len() {
+        let b = index.parts[i]
+        if b.first>frames || b.count>frames-b.first { return .None }
+        let dry = Vec.filled(2*frames,0.0f32)
+        let g = if where[i]<p.parts.len() { studio.live_gain(p.parts[where[i]],solo,b.base,b.pan,b.scale*whole) } else { [0.0f32,0.0] }
+        if b.count!=0 && (if same { b.audible } else { g[0]!=0.0 || g[1]!=0.0 }) {
+            let .Some(x) = lossless("$from.layers1.$i.flac",b.count) else { return .None }
+            let scale = b.scale.to_f32().to_f64()
+            for j in 0..x.len() {
+                let k = b.first*2+j
+                dry[k] = x[j].to_f32()/32768.0
+                sum[k] += x[j].to_f64()*(if same { scale } else { g[j%2].to_f64() })
+            }
+        }
+        if where[i]<p.parts.len() { mix.dry[where[i]] = move dry }
+    }
+    let audio = Vec.filled(2*frames,0.0f32)
+    if same {
+        // The rounding track brings back the finished master, bit for bit.
+        let .Some(rest) = lossless("$from.rounding.flac",frames) else { return .None }
+        for j in 0..audio.len() { audio[j] = (sum[j].to_i32()+rest[j].to_i32()).to_f32()/32768.0 }
+    } else {
+        let peak = 32767.0f64
+        for x in sum { peak = peak.max(std.f64.abs(x)) }
+        for j in 0..audio.len() { audio[j] = (sum[j]/32768.0*(32767.0/peak)).to_f32() }
+    }
+    mix.audio = move audio
+    .Some(move mix)
+}

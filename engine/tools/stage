@@ -1,0 +1,96 @@
+#!/bin/bash
+# Lay out the folder that the kit packs: tools/stage WORKSPACE SONGS ENCODERS OUT [LIBS RUNNER]
+# WORKSPACE is a finished tools/window build, SONGS the five prepared songs and
+# ENCODERS the folder with the kit's encoder archives. OUT must be new. LIBS is what
+# tools/windows-libs made, and RUNNER the Windows archive of the shared script runner.
+# With them the workspace's automusic.exe is laid out too.
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")/.."
+space=$(realpath "$1") songs=$(realpath "$2") encoders=$(realpath "$3") out=$4 libs=${5:-} runner=${6:-}
+version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' studio/version.blood)
+mkdir "$out" "$out/linux" "$out/licenses"
+
+encoder() {
+    local name=auto-ffmpeg-film-$1-8.1.2-r1 sha=$2 program=$3 dest=$4 tmp
+    echo "$sha  $encoders/$name.tar.gz" | sha256sum -c --quiet -
+    tmp=$(mktemp -d "$out/.encoder.XXXXXXXX")
+    tar xf "$encoders/$name.tar.gz" --strip-components=1 -C "$tmp"
+    install -m755 "$tmp/$program" "$dest/$program"
+    mkdir -p "$out/licenses/ffmpeg"
+    cp -R "$tmp/notices/." "$out/licenses/ffmpeg/"
+    rm -r "$tmp"
+}
+
+# What every system gets beside its program.
+shared() {
+    local dest=$1
+    tools/data "$dest/data"
+    mkdir "$dest/songs"
+    cp "$songs"/* "$dest/songs/"
+    # The lights name the sounds they were made with. Their pictures come from
+    # the recordings in packs.json, so they hold for this catalogue too.
+    python3 - "$dest" <<'PYTHON'
+import hashlib, json, re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sums = [hashlib.sha256((root/"data"/name).read_bytes()).hexdigest() for name in ("packs.json","library.zip","catalog.json")]
+name = "mix-1-"+"-".join(sums)
+for path in (root/"songs").glob("*.lights1"):
+    text = path.read_text(encoding="utf-8")
+    new, n = re.subn(r'^\{"renderer":"[^"]*"',f'{{"renderer":"{name}"',text)
+    if n!=1: raise SystemExit(f"Unknown lights in {path}")
+    path.write_text(new,encoding="utf-8")
+# They are finished examples and not work that waits for an answer.
+for path in (root/"songs").glob("*.ts"):
+    stamp = Path(f"{path}.flac-stamp").read_text(encoding="utf-8").strip()
+    review = {"project": "", "revision": 1, "remarks": [], "approved": True, "version": stamp}
+    Path(f"{path}.review.1").write_text(json.dumps(review,separators=(",",":")),encoding="utf-8")
+PYTHON
+}
+
+install -m755 "$space/build/automusic" "$out/linux/window"
+mkdir -p "$out/linux/wgpu/lib"
+install -m755 "$space/build/wgpu/lib/libwgpu_native.so" "$out/linux/wgpu/lib/"
+install -m755 build/lib{lzma,mpg123,recordings}.so "$out/linux/"
+shared "$out/linux"
+install -m755 build/data/script "$out/linux/data/script"
+encoder linux 4524122f18d4344c27795107cfe130689f2fb85af1dbd645ef331a48e64114b4 ffmpeg "$out/linux"
+
+if [[ -n $libs ]]; then
+    mkdir "$out/windows"
+    install -m755 "$space/build/automusic.exe" "$out/windows/window.exe"
+    install -m755 "$space/build/wgpu_native.dll" "$libs"/{lzma,mpg123,recordings,vcruntime140,vcruntime140_1,msvcp140}.dll "$out/windows/"
+    shared "$out/windows"
+    tools/script "$runner" "$out/windows/data" >&2
+    mkdir -p "$out/licenses/script"; cp -R "$out/windows/data/notices/." "$out/licenses/script/"
+    rm -r "$out/windows/data/notices"
+    encoder win64 5b207fe69805263f6f1145eb9a31aa3b16d9b540cd434110b1954fcb2db2dcfb ffmpeg.exe "$out/windows"
+fi
+
+# The packer takes every size as it is drawn.
+cp -R icon/. "$out/"
+python3 - "$out/product.json" "$version" <<'PYTHON'
+import json, sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(json.dumps({
+    "id": "io.github.tyrannyme.automusic", "name": "Automusic", "command": "automusic",
+    "repository": "tyrannyme/automusic", "version": sys.argv[2], "extensions": [],
+    "notes": "The first version for everyone: five songs, the window, and the command your agent plays it with.",
+},indent=2)+"\n",encoding="utf-8")
+PYTHON
+
+kit=$space/kit lic=$out/licenses
+cp ../LICENSE "$lic/automusic.txt"
+cp "$songs/LICENSE" "$lic/songs.txt"
+cp NUMPY-LICENSE.txt "$lic/numpy.txt"; cp SCIPY-LICENSE.txt "$lic/scipy.txt"; cp WGPU-LICENSE.txt "$lic/wgpu-native.txt"
+cp build/{mpg123,lzma,libogg-1.3.5,libvorbis-1.3.7}-{AUTHORS,COPYING} build/lzma-0BSD "$lic/"
+cp "$kit/LICENSE" "$lic/auto-blood.txt"; cp "$kit/site/Blood-LICENSE.txt" "$lic/blood.txt"
+cp "$kit/pkg/look/fonts/OFL.txt" "$lic/fonts.txt"; cp "$kit/pkg/stage/THIRD_PARTY.md" "$lic/stage.md"
+cp "$kit/pkg/formats/vendor/LICENSE" "$lic/formats.txt"; cp "$kit/pkg/formats/vendor/FLAC-LICENSE" "$lic/flac.txt"
+cp studio/vendor/ducc0/LICENSE.md "$lic/ducc0.md"
+sed -n '1,/^\*\//p' studio/vendor/pocketfft_hdronly.h >"$lic/pocketfft.txt"
+mkdir -p "$lic/script"; cp -R build/data/notices/. "$lic/script/"
+find "$out" -type d -exec chmod 755 {} +
+find "$out" -type f ! -perm -u+x -exec chmod 644 {} +
+realpath "$out"

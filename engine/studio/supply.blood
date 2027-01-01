@@ -1,0 +1,104 @@
+namespace studio
+
+// What a worker answers when a piece needs recordings that aren't here. The
+// window then asks before it downloads anything. The command downloads by itself.
+pub const AWAY: str = "This piece needs recordings that aren’t on this computer yet."
+
+// The recordings of some instruments are published after the program.
+const NOT_YET: str = "These recordings aren’t online yet. Try again in a few days."
+
+/// The recordings a piece needs and this computer doesn't have.
+pub fn missing(p: Piece) -> Vec<Pack> needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let c = catalog()?
+    expand_score(mut c,p)?
+    let folder = "${sample_home()}/samples"
+    [pack.clone() for pack in needed(c,p)? if !here("$folder/${pack.file}",pack.size)]
+}
+pub fn all_here(p: Piece) needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    if !missing(p)?.is_empty() { fail Problem { message:AWAY.clone() } }
+}
+/// The instruments that wait for those recordings, for a question.
+pub fn waiting(p: Piece,packs: [Pack]) -> Vec<str> needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let c = catalog()?
+    expand_score(mut c,p)?
+    let names: Vec<str> = []
+    for part in p.parts {
+        let inst = c.instruments[require_instrument(c,part.instrument)?]
+        let name = display_instrument(part.instrument)
+        for pack in packs { if listed(inst.packs,pack.name) && !listed(names,name) { names.push(name.clone()) } }
+    }
+    for pack in packs {
+        if pack.name=="church" { names.push("the church") }
+        if pack.name=="cabinets" { names.push("the guitar amplifiers") }
+    }
+    names
+}
+
+// A download of several packs, one after the other. Ask for news with tick, ten
+// times a second or so. What has arrived stays on the disk, whatever happens.
+pub struct Supply {
+    packs: Vec<Pack>, at: u64 = 0, past: u64 = 0, bytes: u64 = 0, stopped: bool = false
+    run: Option<auto.fetch.Download> = .None
+}
+pub enum Arrival { Busy, Done, Stopped, Failed { why: str } }
+pub fn supply(packs: [Pack]) -> Supply {
+    let bytes = 0u64
+    for pack in packs { bytes += pack.size }
+    Supply { packs:packs.to_vec(),bytes }
+}
+pub fn Supply.stop(mut s: Supply) needs { auto.fetch.Web } {
+    s.stopped = true
+    if s.run is .Some(d) { d.stop() }
+}
+pub fn Supply.arrived(s: Supply) -> u64 { s.past + (if s.run is .Some(d) { d.bytes } else { 0u64 }) }
+pub fn Supply.percent(s: Supply) -> u64 { if s.bytes==0 { 100 } else { s.arrived()*100/s.bytes } }
+/// Everything is here, and the last file is read once more for its checksum.
+pub fn Supply.checking(s: Supply) -> bool { s.at+1==s.packs.len() && s.arrived()>=s.bytes }
+pub fn Supply.tick(mut s: Supply) -> Arrival needs { std.sys.Fs,std.sys.Env,auto.fetch.Web } {
+    if s.run is .Some(now) {
+        let d = now
+        match d.poll() {
+            .Busy => { s.run = .Some(d); return .Busy }
+            .Stopped => { s.run = .None; return .Stopped }
+            .Failed { problem } => { s.run = .None; return .Failed { why:if problem is .Status { code:404 } { NOT_YET.clone() } else { problem.text() } } }
+            .Done => ()
+        }
+        s.run = .None; s.past += s.packs[s.at].size; s.at += 1
+    }
+    if s.stopped { return .Stopped }
+    if s.at==s.packs.len() { return .Done }
+    let pack = s.packs[s.at]
+    let folder = "${sample_home()}/samples"
+    try { std.sys.Fs.make_dir_all(folder)? } catch { _ => return .Failed { why:"Cannot save recordings in $folder." } }
+    let base = std.sys.Env.var("AUTOMUSIC_SAMPLES_URL") ?? ""
+    if base!="" && (base.starts_with("file://") || !base.contains("://")) {
+        try { copy_pack(pack,base)? } catch { Problem { message } => return .Failed { why:message.clone() } }
+        s.past += pack.size; s.at += 1
+        return if s.at==s.packs.len() { .Done } else { .Busy }
+    }
+    s.run = .Some(auto.fetch.open(if base=="" { pack.url.clone() } else { "$base/${pack.file}" },"$folder/${pack.file}",pack.size,pack.sha256))
+    .Busy
+}
+// The command downloads what it needs by itself and says so beside its answer.
+fn bring(packs: [Pack]) needs { std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Stdio,auto.fetch.Web } fails { Problem } {
+    let run = supply(packs)
+    let total = std.num.max(run.bytes/1000000,1u64); let next = 0u64
+    loop {
+        match run.tick() {
+            .Done => break
+            .Busy => ()
+            .Stopped => fail Problem { message:"The download stopped." }
+            .Failed { why } => fail Problem { message:if why==NOT_YET { why.clone() } else { "Cannot get ${run.packs[run.at].file}. $why" } }
+        }
+        // A line at the start and every five seconds after it.
+        if std.perf.now_ns()>=next {
+            next = std.perf.now_ns()+5000000000
+            std.sys.Stdio.eprintln(if run.checking() { "Checking the recordings" } else { "Downloading recordings: ${run.arrived()/1000000} of $total MB" })
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+}
+fn gather(c: Catalog, p: Piece) needs { std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Stdio,auto.fetch.Web } fails { Problem } {
+    let folder = "${sample_home()}/samples"
+    bring([pack.clone() for pack in needed(c,p)? if !here("$folder/${pack.file}",pack.size)])?
+}

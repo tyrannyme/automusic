@@ -1,0 +1,187 @@
+namespace window
+
+const CLOSE: u32 = 26; const POST: u32 = 27; const TEXT: u32 = 28
+const WHEN: u32 = 29; const WHO: u32 = 30; const FROM: u32 = 31; const TO: u32 = 32
+const SCOPES: [str;3] = ["A moment","A stretch","Whole piece"]
+@derive(std.Json)
+struct Words { targets:Vec<studio.Focus>,parts:Vec<u64>,text:str,start:str,end:str,scope:u64,part:u64 }
+struct Draft { targets:Vec<studio.Focus>,parts:Vec<u64>,text: auto.look.Text, start: str, end: str, scope: u64, part: u64 }
+struct Feedback {
+    targets:Vec<studio.Focus> = [],parts:Vec<u64> = [],x:f32=-1.0,y:f32=-1.0
+    path: str, stamp: str, saved: studio.Review = studio.Review {}
+    draft: auto.look.Text = auto.look.Text {}, scope: u64 = 0, part: u64 = 0
+    start: str = "", end: str = "", open: bool = false, pending: u32 = 0
+}
+fn action(id: u32) -> auto.look.Does { auto.look.Does { what:.Run { id } } }
+fn Player.part_name(t: Player,i: u64) -> str {
+    if i==0 || i>t.p.parts.len() { return "All parts" }
+    studio.part_label(t.p,i-1)
+}
+fn Player.dialog(t: Player,k: auto.look.Look,mut v: ui.View<auto.look.Do>) {
+    if t.files.brief {
+        auto.look.dialog(mut v,k,"Write a brief",CLOSE) { mut v =>
+            auto.look.paper(mut v,k,"text",BRIEF,t.files.words,"What should it sound like?",auto.look.size.DIALOG-32.0,7)
+            auto.look.dialog_foot(mut v,k,[("Cancel",action(CLOSE)),("Save brief…",action(BRIEF))])
+        }
+        return
+    }
+    let f = t.feedback
+    if !f.open { return }
+    // Keep the music visible under the remark. Preserve the kit dialog key
+    // path for focus, text input, the default action and Escape.
+    let x = if f.targets.is_empty() || f.x<0.0 { (k.w*0.5+14.0).min(k.w-auto.look.size.DIALOG-12.0) } else { f.x }
+    let y:Option<f32> = if f.targets.is_empty() || f.y<0.0 { .None } else { .Some(f.y) }
+    auto.look.dialog_box(mut v,k,auto.look.Sheet { x:.Some(x),y:move y,dims:false,pad:ui.Insets.xy(16.0,12.0) },{ mut v, _w =>
+        v.row("head",ui.Box { h:.Fixed(42.0),align:.Center,gap:8.0,pad:ui.Insets.xy(12.0,0.0) }) { mut v =>
+            let st = v.style(ui.Style { bg:.Some(auto.look.color.mark()),radius:4.0 })
+            v.row("pin",ui.Box { w:.Fixed(22.0),h:.Fixed(22.0),style:st,align:.Center,justify:.Center }) { mut v =>
+                auto.look.words(mut v,"number","${f.saved.remarks.len()+1}",auto.look.type.STRONG,ink(0x161616))
+            }
+            auto.look.words(mut v,"title","Say what to change",auto.look.type.STRONG,auto.look.color.text())
+            v.space()
+            auto.look.small(mut v,k,"close",auto.look.icon.CLOSE,16.0,auto.look.color.ground(),action(CLOSE))
+        }
+    },{ mut v, width =>
+        auto.look.paper(mut v,k,"text",TEXT,f.draft,"What should change here?",width,4,auto.look.type.Type { face:16,size:14.0,line:19.0 },0.0,true,EARLIER,LATER)
+        v.row("options",ui.Box { h:.Hug,gap:8.0 }) { mut v =>
+            auto.look.choice(mut v,k,"when",if f.targets.len()>1 { "${f.targets.len()} notes" } else if f.scope==0 { "At ${auto.time.clock(std.num.parse_f64(f.start) ?? t.time.now,1)}" } else { SCOPES[f.scope] },WHEN,width*0.5-4.0)
+            auto.look.choice(mut v,k,"who",if f.parts.len()>1 { "${f.parts.len()} parts" } else { t.part_name(f.part) },WHO,width*0.5-4.0)
+        }
+        if f.scope==1 {
+            v.row("range",ui.Box { h:.Hug,gap:8.0,align:.Center }) { mut v =>
+                auto.look.field(mut v,k,"from",FROM,"Start",f.start,84.0)
+                if f.scope==1 {
+                    auto.look.words(mut v,"to","to",auto.look.type.NOTE,auto.look.color.soft())
+                    auto.look.field(mut v,k,"end",TO,"End",f.end,84.0)
+                }
+                auto.look.words(mut v,"units","seconds",auto.look.type.NOTE,auto.look.color.soft())
+            }
+        }
+        v.row("foot",ui.Box { w:.Fill,h:.Hug,align:.Center }) { mut v =>
+            auto.look.words(mut v,"take",if t.files.take==0 { "Take A" } else { "Take B" },auto.look.type.NOTE,auto.look.color.soft())
+            v.space()
+            auto.look.press(mut v,k,"meant",ui.Box { w:.Fixed(104.0),h:.Fixed(32.0),justify:.Center },auto.look.Face { ground:.Some(auto.look.color.answer()),over:.Some(auto.look.color.answer_over()),radii:auto.look.round(4.0) },action(POST)) { mut v =>
+                auto.look.words(mut v,"name","Add remark",auto.look.type.STRONG,auto.look.color.on_answer())
+            }
+        }
+    })
+}
+fn Player.review_menu(t: Player,id: u32) -> Vec<auto.look.Item> {
+    let entries: Vec<auto.look.Item> = []
+    if id==WHO { for i in 0..t.p.parts.len()+1 { entries.push(auto.look.Item { id,n:.Some(i),name:t.part_name(i),on:i==t.feedback.part }) } }
+    if id==WHEN { for i in 0..3u64 { entries.push(auto.look.Item { id,n:.Some(i),name:SCOPES[i].clone(),on:i==t.feedback.scope }) } }
+    if id==SECTION { for i in 0..t.p.sections.len() { entries.push(auto.look.Item { id,n:.Some(i),name:t.p.sections[i].label.clone(),key:auto.time.clock(studio.seconds(t.p,t.p.sections[i].beat)) }) } }
+    if id==REMARKS {
+        for i in 0..t.feedback.saved.remarks.len() {
+            let m = t.feedback.saved.remarks[i]
+            let prefix = if m.whole { "Whole piece" } else { auto.time.clock(m.start,1) }
+            entries.push(auto.look.Item { id,n:.Some(i),name:"${i+1}   $prefix   ${t.part_name(m.part)}",note:m.text.clone() })
+            if m.reply!="" { entries.push(auto.look.Item { id,n:.Some(i),name:"Reply",note:m.reply.clone() }) }
+        }
+        entries.push(auto.look.Item { id:SAY,name:"Add remark" })
+    }
+    move entries
+}
+fn Player.keep_draft(mut t: Player) {
+    t.feedback.open = false
+    if t.feedback.draft.is_empty() { return }
+    let f = t.feedback
+    t.drafts.keep(f.path,Draft { targets:f.targets.clone(),parts:f.parts.clone(),text:f.draft.clone(),start:f.start.clone(),end:f.end.clone(),scope:f.scope,part:f.part })
+    t.feedback.draft = auto.look.Text {}
+}
+// Closing never asks. Words begun and not sent wait beside their score.
+fn Player.park_drafts(mut t: Player) needs { std.sys.Fs,std.sys.Env } {
+    t.keep_draft()
+    for (path,d) in t.drafts.all() {
+        if path=="" { continue }
+        let w = Words { targets:d.targets.clone(),parts:d.parts.clone(),text:d.text.text.clone(),start:d.start.clone(),end:d.end.clone(),scope:d.scope,part:d.part }
+        let _ = try std.sys.Fs.write_atomic("$path.draft",std.bytes.of_str(std.json.encode(w)))
+    }
+    if t.files.words.text.trim()=="" { return }
+    let .Some(file) = brief_file() else { return }
+    let _ = try std.sys.Fs.make_dir_all(studio.parent(file) ?? ".")
+    let _ = try std.sys.Fs.write_atomic(file,std.bytes.of_str(t.files.words.text))
+}
+fn brief_file() -> Option<str> needs { std.sys.Env } {
+    .Some(studio.join(home() ?? return .None,"brief.draft"))
+}
+fn Player.find_brief(mut t: Player) needs { std.sys.Fs,std.sys.Env } {
+    let .Some(file) = brief_file() else { return }
+    let text = try { std.sys.Fs.read_text(file)? } catch { _ => return }
+    let _ = try std.sys.Fs.remove(file)
+    t.files.words = auto.look.Text.of(text)
+}
+fn Player.find_draft(mut t: Player,path: str) needs { std.sys.Fs } {
+    if path=="" { return }
+    let text = try { std.sys.Fs.read_text("$path.draft")? } catch { _ => return }
+    let w = std.json.decode<Words>(text) ?? return
+    let _ = try std.sys.Fs.remove("$path.draft")
+    if w.text=="" || t.drafts.has(path) { return }
+    t.drafts.keep(path,Draft { targets:w.targets.clone(),parts:w.parts.clone(),text:auto.look.Text.of(w.text),start:w.start.clone(),end:w.end.clone(),scope:w.scope,part:w.part })
+}
+// The box stands beside the notes it's about, or above or below them in a
+// narrow window. It stays there while the music goes on.
+fn Player.place_remark(mut t:Player,k:auto.look.Look) {
+    let wide = auto.look.size.DIALOG; let tall = 250.0f32
+    t.feedback.x = -1.0; t.feedback.y = -1.0
+    let b = beat(t.p,t.time.now)
+    let (l,r,top,low) = (k.w,0.0f32,k.h,0.0f32)
+    for target in t.feedback.targets {
+        let x = k.w*0.5+((target.beat-b)*k.w.to_f64()*t.zoom/12.0).to_f32()
+        if x<10.0 || x>k.w-10.0 { continue }
+        let y = 44.0+height(k)*pitch(target.key.to_f64()).to_f32()
+        l = l.min(x-20.0); r = r.max(x+20.0); top = top.min(y-44.0); low = low.max(y+16.0)
+    }
+    if r==0.0 { return }
+    let pressed = t.pointer.x
+    for spot in [pressed,-1.0f32] {
+        let (a,z) = if spot<0.0 { (l,r) } else { (l.min(spot-14.0),r.max(spot+14.0)) }
+        if z+wide+8.0<=k.w { t.feedback.x = z; return }
+        if a-wide>=8.0 { t.feedback.x = a-wide; return }
+    }
+    t.feedback.x = ((l+r-wide)*0.5).clamp(8.0,(k.w-wide-8.0).max(8.0))
+    t.feedback.y = if k.h-low>=tall+8.0 { low } else if top>=tall+8.0 || top>k.h-low { (top-tall).max(8.0) } else { k.h-tall-8.0 }
+}
+fn focus_paper(mut k:auto.look.Look) { k.focus_on(auto.look.dialog_paper("text")) }
+fn Player.begin(mut t: Player,mut k: auto.look.Look) {
+    t.feedback.targets = []; t.feedback.parts = []
+    t.feedback.scope = 0; t.feedback.part = if t.edit.open { t.edit.part+1 } else { 0 }
+    t.feedback.start = std.text.fmt_f64_fixed_ties_even(t.time.now,3)
+    t.feedback.end = std.text.fmt_f64_fixed_ties_even((t.time.now+3.0).min(t.time.long),3)
+    if t.drafts.take(t.feedback.path) is .Some(d) {
+        t.feedback.targets = d.targets.clone(); t.feedback.parts = d.parts.clone()
+        t.feedback.draft = d.text.clone()
+        t.feedback.start = d.start.clone(); t.feedback.end = d.end.clone()
+        t.feedback.scope = d.scope; t.feedback.part = if d.part<=t.p.parts.len() { d.part } else { 0 }
+    }
+    t.place_remark(k)
+    t.feedback.open = true; focus_paper(mut k)
+}
+fn Feedback.sync(mut f: Feedback,mut k: auto.look.Look,duration: f64,take: str) needs { std.sys.Fs } fails { studio.Problem } {
+    let pending = f.pending; f.pending = 0
+    let current = studio.review(f.path,f.stamp,f.saved)?
+    if current.revision!=f.saved.revision {
+        for i in 0..current.remarks.len() {
+            let m = current.remarks[i]
+            if m.reply!="" && m.attempt==0 && (i>=f.saved.remarks.len() || f.saved.remarks[i].reply!=m.reply) { k.keep(m.reply,"Remarks",REMARKS) }
+        }
+        f.saved = current.clone()
+    }
+    if pending==0 { return }
+    if pending==APPROVE { current.approved = !current.approved }
+    else {
+        let whole = f.scope==2
+        let start = if whole { 0.0 } else { std.num.parse_f64(f.start) ?? -1.0 }
+        let end = if whole { duration } else if f.scope==1 { std.num.parse_f64(f.end) ?? -1.0 } else { start }
+        if f.draft.is_empty() || !start.is_finite() || !end.is_finite() || start<0.0 || end>duration+0.0005 || end<start || (f.scope==1 && end==start) {
+            k.tell("Write a remark and choose a time inside the piece.","",0); return
+        }
+        current.remarks.push(studio.Remark { text:f.draft.text.clone(),start,end,part:f.part,whole,take:take.clone(),targets:f.targets.clone(),parts:f.parts.clone() })
+        current.approved = false
+    }
+    f.saved = studio.post(f.path,f.stamp,current)?
+    f.targets = []; f.parts = []
+    f.open = false; f.draft = auto.look.Text {}
+    if pending==POST { k.tell("Remark added.","",0) }
+    else { k.tell(if current.approved { "Approved." } else { "Approval withdrawn." },"Undo",APPROVE) }
+}

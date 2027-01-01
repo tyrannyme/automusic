@@ -1,0 +1,23 @@
+namespace studio
+
+// std.path reads every path by Linux rules. These follow the system we run on,
+// so C:\Songs\rain.ts has a folder and a name on Windows.
+pub fn join(folder: str,name: str) -> str { std.path.join_in(std.path.host_flavor(),folder,name) }
+pub fn file_name(path: str) -> Option<str> {
+    try { Option.Some(std.path.file_name_in(std.path.host_flavor(),path)?) } catch { _ => .None }
+}
+pub fn parent(path: str) -> Option<str> {
+    try { Option.Some(std.path.parent_in(std.path.host_flavor(),path)?) } catch { _ => .None }
+}
+// The folder of the running program, also when it was started by a link.
+pub fn program_folder() -> str needs { std.sys.Process } fails { Problem } {
+    let exe = try { std.sys.Process.self_path()? } catch { _ => fail Problem { message:"Cannot locate the Automusic executable." } }
+    parent(exe) ?? fail Problem { message:"Cannot locate the folder of Automusic." }
+}
+// Files that came with the program lie beside it. In a Mac app, only programs
+// may, and the rest is in Contents/Resources.
+pub fn resource(name: str) -> str needs { std.sys.Process } fails { Problem } {
+    let dir = program_folder()?
+    if std.os.macos() && file_name(dir)==.Some("MacOS") { return join(join(parent(dir) ?? "","Resources"),name) }
+    join(dir,name)
+}

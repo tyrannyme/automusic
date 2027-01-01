@@ -1,0 +1,169 @@
+namespace studio
+
+fn number_rows(c: std.json.Cursor, field: str) -> Vec<Vec<f64>> fails { std.json.Bad } {
+    if c.get_field(field)? is .Some(rows) { return rows.decode<Vec<Vec<f64>>>()? }
+    []
+}
+
+fn score_part(c: std.json.Cursor, index: u64) -> Part fails { std.json.Bad, Problem } {
+    for key in ["cc","bend"] {
+        if c.get_field(key)? is .Some(items) {
+            let rows = items
+            while rows.next_elem()? is .Some(row) {
+                let cells = row
+                cells.next_elem()?
+                while cells.next_elem()? is .Some(value) {
+                    let _ = value.as_i64() ?? fail Problem { message:"Part $index needs integer values after the beat in $key." }
+                }
+            }
+        }
+    }
+    let part = Part {
+        extra:extras(c,["name","instrument","cc","bend","ride","notes","gain","pan","solo","mute","take","width","amp_gain","left_hand","cabinet"])?,
+
+        name:c.str_or("name","")?,instrument:c.str_or("instrument","piano")?,
+        cc:number_rows(c,"cc")?,bend:number_rows(c,"bend")?,ride:number_rows(c,"ride")?,
+        amp_gain:c.f64_or("amp_gain",0.0)?,gain:c.f64_or("gain",0.0)?,pan:c.f64_or("pan",0.0)?,
+        cabinet:c.str_or("cabinet","")?,take:c.u64_or("take",1)?,width:c.f64_or("width",0.6)?,
+        left_hand:c.bool_or("left_hand",false)?,mute:c.bool_or("mute",false)?,solo:c.bool_or("solo",false)?
+    }
+    for key in ["take","width","amp_gain","left_hand","cabinet"] {
+        if c.get_field(key)? is .Some(_) { part.options.insert(key.clone(),true) }
+    }
+    if c.get_field("notes")? is .Some(rows) {
+        let list = rows
+        while list.next_elem()? is .Some(row) {
+            let j = part.notes.len()+1
+            let data = row
+            let n: Vec<f64> = []
+            let how = ""
+            while data.next_elem()? is .Some(item) {
+                if n.len()==4 {
+                    how = item.as_str()?
+                    if how!="pick" && how!="bend" && how!="half-bend" && how!="double-bend" && how!="fall" && how!="slide" && how!="hammer" {
+                        fail Problem { message:"Part $index, note $j has unknown technique $how." }
+                    }
+                    if data.next_elem()? is .Some(_) { fail Problem { message:"Part $index, note $j has more than five fields." } }
+                    break
+                }
+                if n.len()==1 || n.len()==3 {
+                    let value = item.as_i64() ?? fail Problem { message:"Part $index, note $j needs integer pitch and velocity." }
+                    n.push(value.to_f64())
+                } else { n.push(item.as_f64()?) }
+            }
+            if n.len()!=4 || n[0]<0.0 || n[0]>1.0e12 || !integer(n[1],0.0,127.0) || n[2]<=0.0 || !integer(n[3],1.0,127.0) {
+                fail Problem { message:"Part $index, note $j needs beat, pitch 0–127, positive length and velocity 1–127." }
+            }
+            part.notes.push(move n)
+            part.techniques.push(move how)
+        }
+    }
+    part
+}
+
+fn integer(x: f64, low: f64, high: f64) -> bool { x>=low && x<=high && x.floor()==x }
+
+fn score_data(document: str) -> Piece fails { std.json.Bad, Problem } {
+    let root = std.json.Cursor.new(document)
+    let doc = root.next_doc()? ?? fail Problem { message:"Empty file. Supply a format 1 piece." }
+    if root.next_doc()? is .Some(_) { fail Problem { message:"Expected one JSON piece per file." } }
+    if doc.u64_or("format",0)?!=1 { fail Problem { message:"Only piece format 1 is supported. Check format." } }
+    let p = Piece {
+        extra:extras(doc,["format","title","parts","tempo","meter","sections","length","speed","mix","room","reverb","ride","master","compressor","drive","ppq"])?,
+
+        format:1,parts:[],title:doc.str_or("title","Untitled")?,speed:doc.f64_or("speed",1.0)?,
+        ppq:doc.u64_or("ppq",960)?,length:doc.f64_or("length",0.0)?,mix:doc.str_or("mix","natural")?,
+        master:doc.f64_or("master",-3.0)?,room:doc.f64_or("room",0.24)?,drive:doc.f64_or("drive",0.0)?,
+        compressor:doc.bool_or("compressor",false)?,ride:number_rows(doc,"ride")?,reverb:doc.opt_str("reverb")?
+    }
+    if doc.get_field("tempo")? is .Some(rows) { p.tempo = rows.decode<Vec<Vec<f64>>>()? }
+    if doc.get_field("meter")? is .Some(rows) { p.meter = rows.decode<Vec<Vec<f64>>>()? }
+    if doc.get_field("sections")? is .Some(rows) {
+        let list = rows
+        while list.next_elem()? is .Some(row) {
+            let data = row
+            let beat = row.index(0)?.as_f64()?
+            let label = row.index(1)?.as_str()?
+            let fields = 0u64
+            while data.next_elem()? is .Some(_) { fields += 1 }
+            if beat<0.0 || fields!=2 { fail Problem { message:"Each section needs a beat and a label." } }
+            p.sections.push(SectionMark { beat,label:move label })
+        }
+    }
+    let parts = doc.get_field("parts")? ?? fail Problem { message:"Add a parts array to this piece." }
+    let last = 0.0f64
+    while parts.next_elem()? is .Some(item) {
+        let part = score_part(item,p.parts.len()+1)?
+        for n in part.notes { last = last.max(n[0]+n[2]) }
+        for cc in part.cc { if cc.len()>0 { last = last.max(cc[0]) } }
+        p.parts.push(move part)
+    }
+    if p.length==0.0 { p.length = last }
+    validate(p)?
+    p
+}
+
+fn check_ride(points: [Vec<f64>], end: f64, name: str) fails { Problem } {
+    let prev = -1.0f64
+    for row in points {
+        if row.len()!=2 || row[0]<=prev || row[0]<0.0 || row[0]>end || row[1]< -96.0 || row[1]>12.0 {
+            fail Problem { message:"$name ride needs increasing seconds within the render and levels from -96 to 12 dB." }
+        }
+        prev = row[0]
+    }
+}
+
+fn validate(p: Piece) fails { Problem } {
+    if p.format!=1 || p.parts.is_empty() { fail Problem { message:"Supply a format 1 piece with at least one part." } }
+    if p.length<=0.0 || p.speed<=0.0 || p.speed>10.0 { fail Problem { message:"Give the piece a positive length and speed up to 10." } }
+    if p.mix!="natural" && p.mix!="rock" { fail Problem { message:"Choose the natural or rock mix." } }
+    if p.room<0.0 || p.room>1.0 || p.drive<0.0 || p.drive>10.0 || p.master< -60.0 || p.master>12.0 {
+        fail Problem { message:"Use room 0–1, drive 0–10 and master -60 to 12 dB." }
+    }
+    let room = room_name(p)
+    if room!="hall" && room!="live-room" && room!="church-near" && room!="church" { fail Problem { message:"Unknown reverb $room." } }
+    if p.ppq<24 || p.ppq>32767 { fail Problem { message:"Use ppq from 24 to 32767." } }
+    let prev = 0.0f64
+    for row in p.tempo {
+        if row.len()!=2 || row[0]<prev || row[1]<1.0 { fail Problem { message:"Use ordered tempo rows with beat and positive microseconds per quarter." } }
+        prev = row[0]
+    }
+    if p.tempo.is_empty() || p.tempo[0][0]!=0.0 { fail Problem { message:"Start tempo at beat zero." } }
+    for r in p.meter {
+        if r.len()!=3 || r[0]<0.0 || !integer(r[1],1.0,255.0) || !integer(r[2],1.0,64.0) || !integer(r[2].log2(),0.0,6.0) {
+            fail Problem { message:"Use meter rows such as [0, 4, 4]." }
+        }
+    }
+    let end = seconds(p,p.length)+3.0
+    if !end.is_finite() { fail Problem { message:"Check tempo and length." } }
+    check_ride(p.ride,end,"Master")?
+    for i in 0..p.parts.len() {
+        let part = p.parts[i]
+        let where = "Part ${i+1}"
+        if part.pan.abs()>100.0 || part.gain< -96.0 || part.gain>24.0 { fail Problem { message:"$where needs pan -100 to 100 and gain -96 to 24 dB." } }
+        if part.amp_gain< -24.0 || part.amp_gain>36.0 || part.width<0.0 || part.width>1.0 || part.take<1 || part.take>999 {
+            fail Problem { message:"$where needs amp_gain -24 to 36, width 0–1 and take 1–999." }
+        }
+        let cab = part.cabinet
+        if cab!="" && cab!="classic" && cab!="clean" && cab!="heavy" && cab!="dark" && cab!="wide" { fail Problem { message:"$where has unknown cabinet $cab." } }
+        check_ride(part.ride,end,where)?
+        for row in part.cc {
+            if row.len()!=3 || row[0]<0.0 || !integer(row[1],0.0,127.0) || !integer(row[2],0.0,127.0) || seconds(p,row[0])>1.0e12 {
+                fail Problem { message:"$where needs cc rows with beat, controller 0–127 and value 0–127." }
+            }
+        }
+        for row in part.bend {
+            if row.len()!=2 || row[0]<0.0 || !integer(row[1],-8192.0,8191.0) { fail Problem { message:"$where needs bend rows with beat and pitch wheel -8192 to 8191." } }
+        }
+        for j in 0..part.notes.len() {
+            let note = part.notes[j]
+            if note[0]+note[2]>p.length+0.0001 || seconds(p,sustain(part.cc,note[0]+note[2]))-seconds(p,note[0])>900.0 {
+                fail Problem { message:"$where, note ${j+1} ends after the piece or render limit. Check length and pedal." }
+            }
+        }
+    }
+}
+
+pub fn read_piece(text: str) -> Piece fails { Problem } {
+    try { score_data(text)? } catch { std.json.Bad { at, expected, .. } => fail Problem { message:"Invalid piece JSON at byte $at. Expected $expected." }, _ => ? }
+}

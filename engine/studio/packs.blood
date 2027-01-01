@@ -1,0 +1,153 @@
+namespace studio
+
+@derive(std.Json)
+pub struct Pack {
+    name: str, about: str, file: str, size: u64, sha256: str, licence: str, credits: str
+    url: str = ""
+}
+const RECORDINGS: str = "https://github.com/tyrannyme/automusic-recordings/releases/download"
+@derive(std.Json)
+struct Config { ids: Vec<str> }
+@derive(std.Json)
+struct Origin {
+    id: str, title: str, creator: str = "", license: str, family: Vec<str>, notes: str
+    @std.Json(rename:"localMaps")
+    local: Map<str,str> = Map.new<str,str>()
+}
+@derive(std.Json)
+struct Bundle { name: str, bytes: u64, sha256: str }
+@derive(std.Json)
+struct Release { tag: str, packs: Map<str,Vec<Bundle>> }
+
+fn digest(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+fn here(path: str, size: u64) -> bool needs { std.sys.Fs } {
+    try { let s = std.sys.Fs.stat(path)?; s.kind==.File && s.len==size } catch { std.sys.IoError { .. } => false }
+}
+
+fn cache(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem } {
+    try {
+        std.sys.Fs.make_dir_all(parent(path) ?? ".")?
+        std.sys.Fs.write_atomic(path,bytes)?
+    } catch { _ => fail Problem { message:"Cannot save $path. Check AUTOMUSIC_HOME and disk space." } }
+}
+
+// What is known about the public library, packed in one file with the program.
+// The recordings themselves come when a piece asks for them.
+fn library_page(name: str) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let bytes = read_bytes("${data_path()?}/library.zip")?
+    let page = try { zip.Archive.from_bytes(bytes)?.bytes(name,zip.Options {})? } catch { _ => fail Problem { message:"Restore library.zip in the data folder of Automusic." } }
+    std.bytes.to_str(page) ?? fail Problem { message:"Restore library.zip in the data folder of Automusic." }
+}
+
+fn expand(mut c: Catalog, names: [str]) needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let wanted: Vec<str> = []
+    for name in names {
+        if instrument_index(c,name) is .Some(_) || listed(wanted,name) { continue }
+        let known = for pack in c.packs { if pack.name==name { break true } } else { false }
+        if !known { wanted.push(name.clone()) }
+    }
+    if wanted.is_empty() { return }
+    try {
+        let cfg = std.json.decode<Config>(read_text("${data_path()?}/library.json")?)?
+        for name in wanted {
+            if !listed(cfg.ids,name) { fail unknown_sound(c,name) }
+        }
+        let rows = std.json.decode<Vec<Origin>>(library_page("catalog.json")?)?
+        let release = std.json.decode<Release>(library_page("release.json")?)?
+        for key in wanted {
+            for row in rows {
+                if row.id!=key { continue }
+                let bundles = release.packs.get(key)?
+                let packs: Vec<str> = []
+                for i in 0..bundles.len() {
+                    let item = bundles[i]
+                    let name = "library-$key-${i+1}"
+                    c.packs.push(Pack { name:name.clone(),about:row.title.clone(),file:item.name.clone(),
+                        size:item.bytes,sha256:item.sha256.clone(),licence:row.license.clone(),credits:if row.creator=="" { row.title.clone() } else { "${row.title}: ${row.creator}" },
+                        url:"$RECORDINGS/${release.tag}/${item.name}" })
+                    packs.push(move name)
+                }
+                c.instruments.push(Instrument { name:key.clone(),family:row.family[0].clone(),about:row.notes.clone(),
+                    bounds:[0,127],program:1,packs:move packs,hits:Map.new<str,str>(),options:[],drum:false,monophonic:false,takes:2 })
+                c.origins.push(row.clone())
+                break
+            }
+        }
+    } catch {
+        Problem { message } => fail Problem { message:message.clone() },
+        _ => fail Problem { message:"Restore library.zip in the data folder of Automusic." }
+    }
+}
+
+fn expand_score(mut c: Catalog, p: Piece) needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let names: Vec<str> = []
+    for part in p.parts { names.push(part.instrument.clone()) }
+    expand(mut c,names)?
+}
+
+fn needed(c: Catalog, p: Piece) -> Vec<Pack> fails { Problem } {
+    let names: Vec<str> = []
+    if p.room>0.0 && room_name(p).starts_with("church") { names.push("church") }
+    let solo = false
+    for part in p.parts { solo = solo || part.solo }
+    for part in p.parts {
+        if part.mute || (solo && !part.solo) { continue }
+        let inst = c.instruments[require_instrument(c,part.instrument)?]
+        for name in inst.packs { names.push(name.clone()) }
+        if part.cabinet!="" || (p.mix=="rock" && inst.name=="lead-guitar") { names.push("cabinets") }
+    }
+    let packs: Vec<Pack> = []
+    for pack in c.packs { if listed(names,pack.name) { packs.push(pack.clone()) } }
+    packs
+}
+
+// From a folder with the packs, for work without the network.
+fn copy_pack(pack: Pack, base: str) needs { std.sys.Fs,std.sys.Env } fails { Problem } {
+    let folder = base.clone()
+    if base.starts_with("file://") {
+        folder = ""
+        try { std.enc.push_percent_decode(mut folder,base[7..])? } catch { _ => fail Problem { message:"Invalid file URL." } }
+    }
+    let path = "${sample_home()}/samples/${pack.file}"
+    if here(path,pack.size) && digest(read_bytes(path)?)==pack.sha256 { return }
+    let data = read_bytes("$folder/${pack.file}")?
+    if data.len()!=pack.size || digest(data)!=pack.sha256 { fail Problem { message:"Checksum or size failed for ${pack.file}. Check the pack source." } }
+    cache(path,data)?
+}
+
+fn samples(mut c: Catalog, args: [str]) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Stdio,auto.fetch.Web } fails { Problem } {
+    let action = if args.len()==0 { "list" } else { args[0] }
+    if action!="list" && action!="fetch" { fail Problem { message:"Use samples list or samples fetch followed by pack names." } }
+    let names: Vec<str> = []
+    if args.len()>1 {
+        expand(mut c,args[1..])?
+        for key in args[1..] {
+            let found = false
+            for origin in c.origins {
+                if origin.id==key {
+                    for name in c.instruments[require_instrument(c,key)?].packs { names.push(name.clone()) }
+                    found = true
+                }
+            }
+            if !found {
+                for pack in c.packs { if pack.name==key { names.push(key.clone()); found = true } }
+            }
+            if !found { fail Problem { message:"There is no pack called $key. Run samples list." } }
+        }
+    }
+    let folder = join(sample_home(),"samples")
+    if action=="fetch" { bring([pack.clone() for pack in c.packs if names.is_empty() || listed(names,pack.name)])? }
+    let w = std.json.Writer.new()
+    w.begin_object(); w.field_str("folder",folder); w.key("packs"); w.begin_array()
+    for pack in c.packs {
+        if !names.is_empty() && !listed(names,pack.name) { continue }
+        w.begin_object()
+        w.field_str("name",pack.name); w.field_bool("here",here("$folder/${pack.file}",pack.size))
+        w.field_u64("bytes",pack.size); w.field_str("about",pack.about)
+        w.field_str("licence",pack.licence); w.field_str("credits",pack.credits)
+        w.end_object()
+    }
+    w.end_array(); w.end_object()
+    std.json.Writer.finish(move w)
+}

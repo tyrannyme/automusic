@@ -1,0 +1,351 @@
+namespace window
+
+const OPEN: u32 = 33; const SAVE: u32 = 34; const AUDIO: u32 = 35; const MIDI: u32 = 36
+const PREV: u32 = 37; const NEXT: u32 = 38; const UNDO: u32 = 39; const REDO: u32 = 40
+const JOIN: u32 = 41; const CREATE: u32 = 42; const BRIEF: u32 = 43; const PICK: u32 = 44
+const CHOOSE_B: u32 = 45
+struct Entry { head:str = "", key:u64 = 0, project:Option<u64> = .None, bars:Vec<f32>, changed:u64, group:str = "No project", score:studio.Piece, source:str, stamp:str, saved:studio.Review, icons: Vec<str>, bpm: u64, path: str, title: str, parts: u64, seconds: f64, approved: bool, remarks: u64, picture: ui.ImageId = ui.ImageId.none() }
+struct Files {
+    groups:Groups = Groups {}
+    preview:bool = false, listen_at:f64 = -1.0, menu:u64 = 0
+    projects:auto.wall.Projects = auto.wall.Projects { one:"piece",many:"pieces",undo:UNDO,approved:.Some(0),preview:.Some(ui.Size { w:61.0,h:42.0 }) }
+    query:str = "", alpha:bool = false
+    empty: ui.ImageId = ui.ImageId.none(), w: f32 = 0.0, h: f32 = 0.0
+    thumbs: [ui.ImageId;6] = [ui.ImageId.none();6]
+    key: u64 = 0, brief: bool = false, words: auto.look.Text = auto.look.Text {}
+    fresh: Option<studio.Piece> = .None, choose: u32 = 0, load: str = "", page: bool = false
+    list: Vec<Entry> = [], take: u64 = 0, swap: bool = false, folder: str = ""
+    refresh: bool = false, scanning: bool = false, generation:u64 = 0, due:u64 = 0
+}
+struct Step { stamp:str, time: f64 }
+struct Recording {
+    head:str = "", conflict:bool = false
+    bundled:bool = false
+    stream_path: str = "", stream_stamp: str = "", stream_frames: u64 = 0
+    base: studio.Piece
+    original: str, source: str, path: str, mix: studio.Timeline, pcm: Vec<i16>, feedback: Feedback
+    history: auto.look.Steps<Step> = auto.look.Steps<Step> { unlimited:true }
+}
+fn samples(y: [f32],gain: f64) -> Vec<i16> {
+    let pcm = Vec.filled(y.len(),0i16)
+    for i in 0..pcm.len() { pcm[i] = (y[i].to_f64()*gain*32767.0).clamp(-32768.0,32767.0).to_i16() }
+    move pcm
+}
+fn recording(path: str,p: studio.Piece) -> Recording needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra } fails { studio.Problem } {
+    let mix = studio.preview(p,0.0,.None)?
+    let stamp = studio.version(p)
+    let saved = if path=="" { studio.Review {} } else { studio.review(path,stamp,studio.Review {})? }
+    let result = Recording { base:p.clone(),original:stamp.clone(),source:source(path),path:path.clone(),pcm:samples(mix.audio,1.0),mix:move mix,feedback:Feedback { path:path.clone(),stamp:move stamp,saved:move saved } }
+    result.resume_work()?
+    move result
+}
+fn matched(mut tracks: Vec<Recording>) fails { studio.Problem } {
+    if tracks.len()!=2 { return }
+    // A take may be deliberately silent after muting the last part.
+    for track in tracks {
+        let silent = for value in track.mix.audio { if value!=0.0 { break false } } else { true }
+        if silent { return }
+    }
+    let gains = studio.match_pair(tracks[0].mix.audio,tracks[1].mix.audio)?
+    for i in 0..2u64 { tracks[i].pcm = samples(tracks[i].mix.audio,gains[i]) }
+}
+fn Player.close_panels(mut t: Player) {
+    t.back_to_song()
+    t.audition.visible = false
+    t.keep_draft()
+    t.feedback.part = 0
+    t.mixer = Mixer {}
+    t.edit = Editing {}
+    t.pointer = Pointer {}
+    t.seeking = false
+    t.modified = false
+    t.files.brief = false
+}
+fn Player.select(mut t: Player,track: Recording) needs { studio.Fourier } {
+    t.close_panels()
+    t.monitor = Monitor { serial:t.monitor.serial+1 }
+    t.audition = Audition {}
+    t.listen_state = Listen { serial:t.listen_state.serial+1 }
+    t.stretch = .None; t.form = Form {}
+    t.first = 0
+    t.modified = track.original!=track.feedback.stamp
+    t.p = track.mix.score.clone()
+    t.time.long = track.mix.audio.len().to_f64()/96000.0
+    t.time.now = t.time.now.min(t.time.long-0.001)
+    t.peaks = studio.waveform(track.mix.audio,2,4000)
+    t.levels = levels(track.mix)
+    t.threads = strands(t.p)
+    t.light = []
+    if !track.mix.audio.is_empty() { t.analyse(studio.analysis_signal(track.mix.audio)) }
+    t.feedback = track.feedback.clone()
+    t.looped = track.mix.options.looping
+    t.endings()
+    t.restart = true
+    t.files.page = false
+    t.undo = track.history.can_undo(); t.redo = track.history.can_redo()
+}
+fn scan(folder:str,prior:[Entry],requests:std.sync.Channel<Scan>) -> Vec<Entry> needs { std.sys.Fs,std.sys.Env,std.sys.Process } {
+    let list:Vec<Entry> = []
+    let entries = try { std.sys.Fs.list(folder)? } catch { _ => return [] }
+    for file in entries {
+        if requests.is_closed() || requests.len()>0 { break }
+        let name = std.text.ascii_lower_str(file.name)
+        if !name.ends_with(".json") && !studio.is_midi(name) && (!name.ends_with(".ts") || name.ends_with(".d.ts")) { continue }
+        let path = studio.join(folder,file.name)
+        let text = source(path)
+        if text=="" { continue }
+        // Identical self-contained scores can share parsing and analysis. The
+        // review, file identity and modification time still belong to this path.
+        let state = try { studio.working(path)? } catch { _ => continue }
+        let prev = prior.find_index { row => row.path==path && row.source==text && state.head==row.head }
+        let same:Option<u64> = if prev is .None && state.head=="" { list.find_index { row => row.source==text && row.head=="" } } else { .None }
+        let p = if prev is .Some(j) { prior[j].score.clone() } else if same is .Some(j) { list[j].score.clone() } else { try { studio.score_file(path)? } catch { _ => continue } }
+        let stamp = if prev is .Some(j) { prior[j].stamp.clone() } else if same is .Some(j) { list[j].stamp.clone() } else { studio.version(p) }
+        let r = try { studio.review(path,stamp,studio.Review {})? } catch { _ => continue }
+        let icons: Vec<str> = []
+        for a in p.parts { icons.push(a.instrument.clone()) }
+        let seconds = studio.seconds(p,p.length)+3.0
+        let bars = if prev is .Some(j) { prior[j].bars.clone() } else if same is .Some(j) { list[j].bars.clone() } else { overview(p,seconds) }
+        let changed = try { std.sys.Fs.stat(path)?.modified.ns.to_u64() } catch { _ => 0u64 }
+        list.push(Entry { head:state.head.clone(),changed,bars:move bars,source:move text,stamp:move stamp,score:p.clone(),saved:r.clone(),icons:move icons,bpm:std.f64.round(60000000.0*p.speed/p.tempo[0][1]).to_u64(),path:move path,title:p.title.clone(),parts:p.parts.len(),seconds:studio.seconds(p,p.length)+3.0,approved:r.approved,remarks:r.remarks.len() })
+    }
+    list.sort_by { a,b =>
+        if a.approved!=b.approved { if a.approved { .Greater } else { .Less } }
+        else if a.remarks!=b.remarks { if a.remarks>b.remarks { .Less } else { .Greater } }
+        else if first(a.path)!=first(b.path) { if first(a.path) { .Less } else { .Greater } } else if a.changed>b.changed { .Less } else if a.changed<b.changed { .Greater } else if a.title<b.title { .Less } else if a.title>b.title { .Greater } else { .Equal }
+    }
+    move list
+}
+// Air opens the list of the songs that came along.
+fn first(path:str) -> bool { studio.file_name(path)==.Some("air.ts") }
+struct Scan { folder:str, generation:u64 }
+struct Scanned { generation:u64, list:Vec<Entry> }
+fn indexer(requests:std.sync.Channel<Scan>,results:std.sync.Channel<Scanned>) needs { std.sys.Fs,std.sys.Env,std.sys.Process } {
+    let prior:Vec<Entry> = []
+    loop {
+        let job = try { requests.recv()? } catch { _ => break }
+        if requests.is_closed() { break }
+        let entries = scan(job.folder,prior,requests)
+        if requests.is_closed() || requests.len()>0 { continue }
+        prior = entries.clone()
+        let _ = results.send(Scanned { generation:job.generation,list:move entries })
+    }
+}
+fn Player.scan(mut t:Player,folder:str) {
+    if t.files.folder!=folder { t.files.list = [] }
+    t.files.folder = folder.clone(); t.files.refresh = true
+}
+fn Player.index_tick(mut t:Player,mut k:auto.look.Look,requests:std.sync.Channel<Scan>,results:std.sync.Channel<Scanned>) -> bool {
+    let f = t.files
+    if f.folder=="" { return false }
+    if f.refresh || (f.page && !f.scanning && k.now>=f.due) {
+        t.files.refresh = false; t.files.scanning = true; t.files.generation += 1
+        let _ = requests.send(Scan { folder:t.files.folder.clone(),generation:t.files.generation })
+    }
+    let changed = false
+    while results.len()>0 {
+        let result = try { results.recv()? } catch { _ => break }
+        if result.generation!=t.files.generation { continue }
+        t.files.scanning = false; t.files.due = k.now+2000000000
+        let rows = move result.list
+        for i in 0..std.num.min(rows.len(),t.files.list.len()) {
+            if rows[i].stamp==t.files.list[i].stamp { rows[i].picture = t.files.list[i].picture }
+        }
+        t.files.list = move rows; t.files.number_rows(); t.files.groups.due = 0; changed = true
+    }
+    if t.files.scanning { k.again(16) } else if t.files.page { k.again(500) }
+    changed
+}
+fn Player.step(mut t: Player,forward: bool) {
+    if t.files.beside(t.feedback.path,forward) is .Some(i) { t.files.load = t.files.list[i].path.clone() }
+}
+fn Player.ask_file(mut t:Player,mut k:auto.look.Look) {
+    let id = t.files.choose
+    if id==0 || id==CREATE || id==TRY { return }
+    t.files.choose = 0
+    let bars = t.span ?? [1u64,1]
+    let part = if bars[0]==bars[1] { "bar-${bars[0]}" } else { "bars-${bars[0]}-${bars[1]}" }
+    let name = match id { BRIEF => "brief.md", SAVE => "piece.json", AUDIO => "mix.wav", MIDI => "score.mid", HD | UHD => "lights.mp4", TAKE_AUDIO => "$part.wav", TAKE_MIDI => "$part.mid", TAKE_HD | TAKE_UHD => "$part.mp4", _ => "" }
+    if name=="" { k.choose(id,.File) } else { k.choose(id,.Save { name }) }
+}
+fn Player.files_tick(mut t: Player,mut k: auto.look.Look,mut tracks: Vec<Recording>,file: Option<auto.look.Came>,silent: bool,movies:std.sync.Channel<MovieJob>,work:std.sync.Channel<Render>) -> bool
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra,auto.desktop.Desktop,auto.audio.Device } fails { studio.Problem } {
+    let kind = OPEN
+    if file is .Some(.Dropped { paths }) {
+        if paths.len()!=1 { k.keep("Drop one piece at a time."); return true }
+        t.files.load = paths[0].clone()
+    }
+    if file is .Some(.Chosen { id,path }) { kind = id; t.files.load = path.clone() }
+    if t.files.choose==CREATE || t.files.choose==TRY {
+        let listen = t.files.choose==TRY; t.files.choose = 0
+        let p = if listen { piano(t.files.key) } else { std.mem.replace(mut t.files.fresh,.None) ?? piano(t.files.key) }
+        if listen {
+            // The first note may have to load its recording. A worker does that.
+            if !silent { let _ = work.send(Render { serial:t.listen_state.serial,score:p.clone(),strike:.Some(studio.NoteEdit { part:0,index:0 }) }) }
+            return true
+        }
+        let stamp = studio.version(p)
+        tracks = [Recording { base:p.clone(),original:stamp.clone(),source:"",path:"",pcm:[],mix:studio.score_only(p),feedback:Feedback { path:"",stamp:move stamp } }]
+        t.prepare_path(mut tracks[0])?
+        t.files.take = 0; t.time.now = 0.0; t.time.playing = false; t.stretch = .None
+        t.select(tracks[0]); t.time.long = studio.seconds(p,p.length)+3.0
+        t.rerender(tracks,p,studio.score_only(p),work)
+        t.edit_part(0); t.edit.tool = ADD
+        return true
+    }
+    if t.files.load!="" { t.files.swap = false }
+    if t.files.swap {
+        if t.work.busy!="" { return false }
+        t.files.swap = false
+        if tracks.len()==2 { t.files.take = 1-t.files.take; t.select(tracks[t.files.take]); return true }
+        k.choose(CHOOSE_B,.File)
+    }
+    if t.files.load=="" { return false }
+    let path = std.mem.replace(mut t.files.load,"")
+    k.menus.clear()
+    // A box about the list closes with the list.
+    let box = auto.look.Bar { mark:auto.look.icon.MARK_AUTOMUSIC,color:auto.look.color.soft(),name:"" }
+    t.files.projects.titles(PROJECTS,mut box)
+    if box.asks!=0 { let _ = t.files.projects.hears(mut k,PROJECTS,[],.Run { id:box.asks }) }
+    if kind==TAKE_AUDIO || kind==TAKE_MIDI || kind==TAKE_HD || kind==TAKE_UHD {
+        let .Some(bars) = std.mem.replace(mut t.span,.None) else { return false }
+        let span = t.stretch_seconds(bars)
+        // The last bar rings on, as it does in the whole piece.
+        if bars[1]==studio.bar_count(t.p) { span[1] = studio.seconds(t.p,t.p.length)+3.0 }
+        if kind==TAKE_MIDI {
+            studio.write_export(path,studio.some_bars(t.p,studio.bar_start(t.p,bars[0]),studio.bar_start(t.p,bars[1]+1).min(t.p.length)),[],false)?
+            k.settled(); k.tell("Saved $path.","",0)
+        } else if kind==TAKE_AUDIO {
+            if !std.text.ascii_lower_str(path).ends_with(".wav") { fail studio.Problem { message:"Give the new file a .wav extension." } }
+            if t.work.writing { k.keep("An export is already running."); return false }
+            t.work.export = path.clone(); t.work.span = .Some(span)
+        } else { t.film.start(path,kind==TAKE_UHD,t.feedback.path,t.p,movies,mut k,.Some(span))? }
+        return true
+    }
+    if kind==HD || kind==UHD {
+        t.film.start(path,kind==UHD,t.feedback.path,t.p,movies,mut k)?
+        return true
+    }
+    if kind==BRIEF {
+        studio.save_text(path,t.files.words.text)?
+        t.files.brief = false; t.files.words = auto.look.Text {}; k.tell("Brief saved.","",0)
+        return true
+    }
+    if kind==SAVE || kind==AUDIO || kind==MIDI {
+        let at = t.files.take
+        if std.text.ascii_lower_str(path).ends_with(".wav") {
+            if t.work.writing { k.keep("An export is already running."); return false }
+            t.work.export = path.clone()
+            return true
+        }
+        studio.write_export(path,t.p,tracks[at].mix.audio,t.looped)?
+        if std.text.ascii_lower_str(path).ends_with(".json") {
+            tracks[at].head = ""; tracks[at].history = auto.look.Steps<Step> { unlimited:true }; t.modified = false; t.undo = false; t.redo = false
+            t.feedback.path = path.clone(); t.feedback.stamp = studio.version(t.p)
+            t.feedback.saved.revision = 0
+            if !t.feedback.saved.remarks.is_empty() || t.feedback.saved.approved { t.feedback.pending = 0; t.feedback.saved = studio.post(path,t.feedback.stamp,t.feedback.saved)? }
+            tracks[at].original = t.feedback.stamp.clone(); tracks[at].source = source(path); tracks[at].path = path.clone(); tracks[at].feedback = t.feedback.clone()
+            t.scan(studio.parent(path) ?? ".")
+        }
+        k.settled(); k.tell("Saved $path.","",0)
+        return true
+    }
+    if kind!=CHOOSE_B && file is .None && (t.files.list.find_index { e => e.path==path }) is .Some(j) {
+        let row = t.files.list[j].clone()
+        t.listen_ready(path,row.score,mut tracks,k.now,row.stamp,row.source,row.saved)?
+        if tracks[0].conflict { k.keep("The original changed outside Automusic. Your working version is still here.") }
+        t.files.preview = t.files.listen_at>=0.0
+        if t.files.preview {
+            t.files.page = true
+            t.time.go(t.files.listen_at*t.time.long)
+            t.files.listen_at = -1.0
+        }
+        return true
+    }
+    let p = studio.score_file(path)?
+    if kind==CHOOSE_B && !tracks.is_empty() {
+        if t.files.take!=0 { t.files.take = 0; t.select(tracks[0]) }
+        t.work.second = path.clone()
+        return true
+    }
+    t.listen(path,p,mut tracks,k.now)?
+    if t.files.folder!=(studio.parent(path) ?? ".") { t.scan(studio.parent(path) ?? ".") }
+    true
+}
+
+fn Player.project(t: Player,k: auto.look.Look,mut v: ui.View<auto.look.Do>) {
+    let gap = k.w*0.055
+    v.stack("project",ui.Box { w:.Fill,h:.Fill }) { mut v =>
+        rect(mut v,0.0,0.0,k.w,k.h,0x1c1c1f)
+        if t.files.list.is_empty() {
+            if t.files.empty!=ui.ImageId.none() {
+                v.image("strings",ui.Size { w:k.w,h:k.h-44.0 },t.files.empty)
+                auto.look.touched(mut v,k,STRING,false)
+            }
+            v.stack("start",ui.Box { w:.Fill,h:.Fill }) { mut v =>
+            for i in 0..8u64 {
+                let at = 0.59+i.to_f64()*0.037
+                label(mut v,KEY_NAMES[i],k.w*at.to_f32()+10.0,(k.h-44.0)*string_y(i,at).to_f32()-22.0,13.0,COLORS[i],true)
+            }
+            let y = k.h*0.39
+            let x = gap*1.6
+            let size = if compact(k) { 42.0f32 } else { 64.0f32 }
+            label(mut v,"What should it",x,y-size,size,0xf1f1f2,true)
+            label(mut v,"sound like?",x,y-3.0,size,0xf1f1f2,true)
+            label(mut v,"Write a brief for your agent, or start with",x,y+78.0,18.0,0xbdbdc0)
+            label(mut v,"a single note.",x,y+102.0,18.0,0xbdbdc0)
+            label(mut v,"Click a string to hear it",k.w-182.0,k.h-103.0,13.0,0xc3c3c5)
+            button(mut v,k,WRITE,x,y+150.0,144.0,44.0,"Write a brief",0xececee,auto.look.icon.WRITE)
+            button(mut v,k,CREATE,x+156.0,y+150.0,168.0,44.0,if t.files.key==0 { "New piano piece" } else { "Start with this note" },0x38383c,window.symbol.PIANO)
+            button(mut v,k,OPEN,36.0,k.h-110.0,118.0,32.0,"Open piece",0x38383c,auto.look.icon.FOLDER)
+            }
+        } else {
+            t.hall(k,mut v)
+        }
+    }
+}
+
+fn source(path: str) -> str needs { std.sys.Fs } { studio.source_of(path) }
+// Another program saved a new score. Read it here and mix it on the worker.
+// The earlier mix and its waveform stay until the revised ones arrive.
+fn Player.revise(mut t: Player,mut tracks: Vec<Recording>,p: studio.Piece,work: std.sync.Channel<Render>)
+    needs { std.sys.Fs,studio.Fourier } fails { studio.Problem } {
+    let i = t.files.take
+    let path = tracks[i].path.clone()
+    let stamp = studio.version(p)
+    let saved = studio.review(path,stamp,studio.Review {})?
+    let old = tracks[i]
+    let next = Recording { base:p.clone(),original:stamp.clone(),source:source(path),path:path.clone(),pcm:old.pcm.clone(),mix:studio.score_only(p),
+        stream_path:old.stream_path.clone(),stream_stamp:old.stream_stamp.clone(),stream_frames:old.stream_frames,feedback:Feedback { path:move path,stamp:move stamp,saved:move saved } }
+    let stream = next.stream_stamp.clone()
+    next.resume_work()?
+    next.bundled = false; next.stream_stamp = move stream
+    let stretch = t.stretch.clone(); let now = t.time.now; let playing = t.time.playing; let looped = t.looped
+    let ready = t.listen_state.ready; let partial = t.listen_state.partial
+    let peaks = std.mem.replace(mut t.peaks,[])
+    tracks[i] = move next
+    t.select(tracks[i])
+    t.stretch = move stretch; t.looped = looped; t.peaks = move peaks
+    t.time.long = studio.seconds(p,p.length)+if looped { 0.0 } else { 3.0 }
+    t.time.now = now.min(t.time.long); t.time.playing = playing
+    t.listen_state.ready = ready; t.listen_state.partial = partial
+    t.rerender(tracks,p,studio.score_only(p),work)
+}
+fn Player.refresh_score(mut t: Player,mut tracks: Vec<Recording>,mut k: auto.look.Look,work: std.sync.Channel<Render>) -> bool
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,studio.Fourier } fails { studio.Problem } {
+    let i = t.files.take
+    if tracks[i].source=="" { return false }
+    let file = source(tracks[i].path)
+    if file=="" || file==tracks[i].source { return false }
+    if tracks[i].original!=t.feedback.stamp {
+        k.keep("The original changed outside Automusic. Your working version is still here.")
+        tracks[i].conflict = true
+        tracks[i].source = move file
+        return false
+    }
+    let p = studio.score_file(tracks[i].path)?
+    if studio.version(p)==tracks[i].original { tracks[i].source = move file; return false }
+    t.revise(mut tracks,p,work)?
+    k.tell("Loaded the revised score.","",0)
+    true
+}

@@ -1,0 +1,249 @@
+namespace studio
+
+struct StringSample { pcm: Vec<f32>, rms: f32 }
+fn is_piano(name: str) -> bool { name=="piano" || name=="felt-piano" }
+
+fn piano_key(n: f64, v: f64) -> str {
+    let k = ((v-6.0)/8.7).round_ties_even().clamp(2.0,11.0).to_u64()
+    "${n.to_u64()}/$k"
+}
+
+fn hammer(v: f64, felt: bool) -> f64 {
+    if felt { (17.0+v*0.32).round_ties_even() } else { v }
+}
+
+fn strings(p: Piece, packs: [Pack]) -> Map<str,StringSample> needs { Mpeg, auto.formats.Reader, std.sys.Fs, std.sys.Env,std.sys.Process, Fourier } fails { Problem } {
+    let sounds = Map.new<str,StringSample>()
+    let bank = pack("piano",packs)?
+    let archives: Vec<zip.Archive> = []
+    for part in p.parts {
+        if !is_piano(part.instrument) || part.mute { continue }
+        let rows = try { std.json.decode<Map<str,Map<str,str>>>(std.sys.Fs.read_text("${data_path()?}/maps/piano.json")?)? }
+            catch { _ => fail Problem { message:"Cannot load maps/piano.json." } }
+        for note in part.notes {
+            if note.len()<4 || note[1]<0.0 || note[1]>127.0 { fail Problem { message:"Expected piano pitch from 0 to 127." } }
+            let v = hammer(note[3],part.instrument=="felt-piano")
+            let key = piano_key(note[1],v)
+            if sounds.contains(key) { continue }
+            let k = ((v-6.0)/8.7).round_ties_even().clamp(2.0,11.0).to_u64()
+            let ref = ((note[1]/3.0).round_ties_even()*3.0).clamp(21.0,108.0)
+            if rows.get_view("$k") is .Some(layer) {
+                if layer.get_view("${ref.to_u64()}") is .Some(path) {
+                    let data = member(bank,path,mut archives)?
+                    let raw = compressed(data,path)?
+                    let step = (1000.0*std.f64.pow(2.0,(note[1]-ref)/12.0)).round_ties_even().to_u64()
+                    let x = resample(raw.pcm[..std.num.min(1056000u64,raw.pcm.len())],1000,step)
+                    let level = rms(x,34560)
+                    let pcm = clean_string(x[..std.num.min(x.len(),576000u64)],note[1])
+                    sounds.insert(move key,StringSample { pcm:move pcm,rms:level })
+                    continue
+                }
+            }
+            fail Problem { message:"Missing piano velocity layer $k." }
+        }
+    }
+    sounds
+}
+
+fn magnitude(a: f32, b: f32) -> f32 {
+    let high = a.abs().max(b.abs())
+    if high==0.0 { return 0.0 }
+    let ratio = a.abs().min(b.abs())/high
+    high*ratio.fma(ratio,1.0).sqrt()
+}
+
+// Keep the attack, then attenuate noise between the stretched partials.
+// The stereo spectrum is packed real/imaginary, beginning with a real DC bin.
+fn clean_string(x: [f32], pitch: f64) -> Vec<f32> needs { Fourier } {
+    let size = 6144u64
+    let count = (x.len()/2+1023)/1024+1
+    let win = Vec.filled(size,0.0f64)
+    for i in 0..size { win[i] = 0.5-0.5*(2.0*std.f64.PI*i.to_f64()/6144.0).cos() }
+    let bands = Vec.filled(count*size*2,0.0f32)
+    let block = Vec.filled(size,0.0f64)
+    for k in 0..count {
+        for c in 0u64..2 {
+            let offset = (2*k+c)*size
+            for i in 0..size {
+                let j = k*1024+i
+                let w = win[i].to_f32()
+                block[i] = if j<3072 || j>=x.len()/2+3072 { 0.0 }
+                    else { x[2*(j-3072)+c].to_f64()*w.to_f64() }
+            }
+            assert Fourier.transform64(mut block,true)
+            for i in 0..size { bands[offset+i] = (block[i]*(1.0f32/3072.0f32).to_f64()).to_f32() }
+        }
+    }
+    let ref = Vec.filled(3073,0.0f32)
+    let max_ref = 0.0f32
+    for i in 0u64..3073 {
+        let power = [0.0f32;21]
+        let m = std.num.min(count-3,21u64)
+        for k in 0..m {
+            let pos = 2*(k+3)*size
+            let j = if i==0 { pos } else { pos+2*i-1 }
+            let edge = i==0 || i==3072
+            let a = if edge { bands[j].abs() } else { magnitude(bands[j],bands[j+1]) }
+            let b = if edge { bands[j+size].abs() } else { magnitude(bands[j+size],bands[j+size+1]) }
+            let v = (a*a+b*b).sqrt()
+            let slot = k
+            while slot>0 && power[slot-1]>v { power[slot] = power[slot-1]; slot -= 1 }
+            power[slot] = v
+        }
+        let at = 0.65f32*(m-1).to_f32()
+        let l = at.to_u64()
+        ref[i] = power[l]+(power[std.num.min(l+1,m-1)]-power[l])*(at-l.to_f32())
+        max_ref = max_ref.max(ref[i])
+    }
+    let fundamental = 440.0*std.f64.pow(2.0,(pitch-69.0)/12.0)
+    let stiffness = linear(pitch,[28.0,39.0,47.0,57.0,64.0,73.0,83.0,91.0],[0.00024,0.00013,0.00011,0.00017,0.00025,0.00043,0.0011,0.0026])
+    let hold = Vec.filled(3073,0.0f64)
+    for i in 0u64..3073 {
+        let freq = i.to_f64()*7.8125
+        let a = freq/fundamental
+        let part = (2.0*a*a/((1.0+4.0*stiffness*a*a).sqrt()+1.0)).sqrt().round_ties_even()
+        let stretch = stiffness*(part*part)
+        let delta = (freq-fundamental*part*(1.0+stretch).sqrt()).abs()
+        let width = 9.6+freq*0.0045+(stretch*freq*0.18).min(fundamental*0.36)
+        let harmonic = (-0.5*(delta/width).pow(4.0)).exp()
+        let peak = ref[std.num.max(i,1u64)-1].max(ref[i]).max(ref[std.num.min(3072u64,i+1)])
+        let loud = (peak/(max_ref*0.009+1.0e-10)).clamp(0.0,1.0)
+        hold[i] = harmonic.max((0.197f32+0.72f32*loud).to_f64())
+    }
+    let weights = [1.0f64,(-0.5f64/(0.56*0.56)).exp(),(-2.0f64/(0.56*0.56)).exp()]
+    let y = Vec.filled(x.len(),0.0f64)
+    let normal = Vec.filled(x.len()/2,0.0f64)
+    let gain = Vec.filled(3073,0.0f64)
+    for k in 0..count {
+        let t = (k*1024).to_f64()/RATE/0.072
+        let attack = (-t*t).exp()
+        for i in 0u64..3073 {
+            let value = hold[i]
+            for d in 1u64..3 {
+                value += weights[d]*(hold[mirror(i.to_i64()-d.to_i64(),3073)]+hold[mirror((i+d).to_i64(),3073)])
+            }
+            value /= 1.0+2.0*(weights[1]+weights[2])
+            gain[i] = 1.0-(1.0-value)*(1.0-attack)
+        }
+        for c in 0u64..2 {
+            let offset = (2*k+c)*size
+            for i in 0..size { block[i] = bands[offset+i].to_f64()*gain[(i+1)/2] }
+            assert Fourier.transform64(mut block,false)
+            for i in 0..size {
+                let j = k*1024+i
+                if j<3072 || j>=x.len()/2+3072 { continue }
+                y[2*(j-3072)+c] += block[i]*3072.0*win[i]
+                if c==0 { normal[j-3072] += win[i]*win[i] }
+            }
+        }
+    }
+    let out = Vec.filled(x.len(),0.0f32)
+    for i in 0..y.len() { out[i] = (y[i]/normal[i/2]).to_f32() }
+    out
+}
+
+fn align_mics(mut y: [f64], pitch: f64) {
+    if pitch<53.0 { return }
+    let n = std.num.min(y.len()/2,14500u64)
+    let power = 0.0f64
+    let pair = 0.0f64
+    for i in 0..n {
+        let l = y[i*2]
+        let r = y[i*2+1]
+        power += l*l+r*r
+        pair += l*r
+    }
+    if pair*2.0>=power*0.16 { return }
+    let shift = (24000.0/(440.0*std.f64.pow(2.0,(pitch-69.0)/12.0))).ceil().to_u64()
+    let best = 0.0f64
+    let lag = 0u64
+    let ch = 0u64
+    for j in 0..2*shift+1 {
+        let a = std.num.max(j,shift)-shift
+        let b = std.num.max(j,shift)-j
+        let v = 0.0f64
+        for i in 0..n-a-b { v += y[2*(i+a)]*y[2*(i+b)+1] }
+        let score = 2.0*v/power-0.13*(a+b).to_f64()/shift.to_f64()
+        if j==0 || score>best { best = score; lag = a+b; ch = if a>0 { 1u64 } else { 0u64 } }
+    }
+    if lag==0 { return }
+    for k in 0..y.len()/2 {
+        let i = y.len()/2-1-k
+        y[2*i+ch] = if i<lag { 0.0 } else { y[2*(i-lag)+ch] }
+    }
+}
+
+fn lowpass_coefficients(hz: f64) -> [f64;3] {
+    let w = (std.f64.PI*hz/RATE).tan()
+    let denom = 1.0+w*(2.0f64.sqrt()+w)
+    let b = w*w/denom
+    let a1 = 2.0*(w*w-1.0)/denom
+    let a2 = (1.0-w*(2.0f64.sqrt()-w))/denom
+    [b,a1,a2]
+}
+
+fn zero_phase(mut y: [f64], coeff: [f64;3], channels: u64, wet: f64, dry: f64) {
+    let b = coeff[0]
+    let a1 = coeff[1]
+    let a2 = coeff[2]
+    let n = y.len()/channels
+    let buf = Vec.filled(n+18,0.0f64)
+    for c in 0u64..channels {
+        for i in 0..n { buf[i+9] = y[i*channels+c] }
+        for i in 0u64..9 {
+            buf[8-i] = 2.0*buf[9]-buf[10+i]
+            buf[n+9+i] = 2.0*buf[n+8]-buf[n+7-i]
+        }
+        for dir in 0u64..2 {
+            let first = if dir==0 { buf[0] } else { buf[n+17] }
+            let f = Filter { b,a1,a2,high:false,p:(1.0-b)*first,q:(b-a2)*first }
+            for i in 0..buf.len() {
+                let j = if dir==0 { i } else { n+17-i }
+                buf[j] = f.step(buf[j])
+            }
+        }
+        for i in 0..n { y[channels*i+c] = dry*y[channels*i+c]+wet*buf[i+9] }
+    }
+}
+
+fn piano_note(mut out: [f32], sample: StringSample, part: Part, note: [f64], ring: f64) {
+    let pitch = note[1]
+    let felt = part.instrument=="felt-piano"
+    let v = hammer(note[3],felt)
+    let damp = if pitch>=88.0 { 0.83 } else { 0.095+0.23*((54.0-pitch)/32.0).clamp(0.0,1.0)+0.092*((pitch-66.0)/12.0).clamp(0.0,1.0) }
+    let count = std.num.min(sample.pcm.len()/2,frames(ring+5.8*damp))
+    let gain = 1.62*20.0*(v/65.0).log10()-23.0
+    gain += linear(pitch,[21.0,29.0,38.0,46.0,54.0,64.0,72.0,81.0,89.0],[0.4,1.4,1.0,0.0,-0.4,0.0,-0.4,-1.5,-1.8])
+    let level = 0.20f32*(20.0f32*log_rms(sample.rms)+22.0f32)
+    gain += (level-(if part.left_hand { 0.8f32 } else { 0.0f32 })).to_f64()
+    let factor = db(gain)/sample.rms.to_f64()
+    let y = Vec.filled(count*2,0.0f64)
+    let stop = frames(ring)
+    let width = std.num.min(count,1500u64)
+    for i in 0..count {
+        let decay = 1.0f64
+        if i>=stop {
+            let z = (i-stop).to_f64()/RATE
+            decay = (-(z-0.014*(1.0-(-z/0.014).exp()))/damp).exp().to_f32().to_f64()
+        }
+        let fade = if i+width>=count { 1.0-(i+width-count).to_f64()/(width-1).to_f64() } else { 1.0 }
+        for c in 0u64..2 { y[i*2+c] = sample.pcm[i*2+c].to_f64()*factor*decay*fade }
+    }
+    align_mics(mut y,pitch)
+    for i in 0..count {
+        let middle = (y[i*2]+y[i*2+1])*0.5
+        for c in 0u64..2 { y[2*i+c] = 0.855*y[2*i+c]+0.145*middle }
+    }
+    if felt {
+        let cutoff = note[3]+(pitch-60.0).max(0.0)*3.0
+        zero_phase(mut y,FELT_LP[cutoff.to_u64()-1],2,0.82,0.18)
+        let scale = (note[3]/v).pow(1.53)
+        for i in 0..std.num.min(out.len()/2,count) {
+            let t = i.to_f64()/RATE
+            let env = (t/0.014).min(1.0).pow(0.6)*(0.8+0.2*(-t*2.5).exp())
+            for c in 0u64..2 { out[2*i+c] += (y[2*i+c]*env*scale).to_f32() }
+        }
+    } else {
+        for i in 0..std.num.min(out.len(),y.len()) { out[i] = (out[i].to_f64()+y[i]).to_f32() }
+    }
+}

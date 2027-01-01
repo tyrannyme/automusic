@@ -1,0 +1,76 @@
+namespace studio
+
+@derive(std.Json)
+struct Instrument {
+    name: str, family: str, about: str, program: u64, packs: Vec<str>, options: Vec<str>
+    bounds: Vec<u64>, hits: Map<str,str>, drum: bool, monophonic: bool, takes: u64
+}
+@derive(std.Json)
+struct Program { n: u64, instrument: str }
+@derive(std.Json)
+struct Word { word: str, instrument: str }
+@derive(std.Json)
+struct Catalog { instruments: Vec<Instrument>, programs: Vec<Program>, words: Vec<Word>, licences: Map<str,str>, packs: Vec<Pack> = [], origins: Vec<Origin> = [] }
+
+// Resolve the real executable even when the caller used PATH or a symlink.
+fn bundled_data() -> str needs { std.sys.Process } fails { Problem } {
+    resource("data")?
+}
+
+fn data_path() -> str needs { std.sys.Env,std.sys.Process } fails { Problem } {
+    std.sys.Env.var("AUTOMUSIC_DATA") ?? bundled_data()?
+}
+
+fn catalog() -> Catalog needs { std.sys.Fs, std.sys.Env,std.sys.Process } fails { Problem } {
+    let root = data_path()?
+    let file = std.sys.Env.var("AUTOMUSIC_CATALOG") ?? "${bundled_data()?}/catalog.json"
+    try {
+        let c = std.json.decode<Catalog>(std.sys.Fs.read_text(file)?)?
+        c.packs = std.json.decode<Vec<Pack>>(std.sys.Fs.read_text("$root/packs.json")?)?
+        for p in mut c.packs { p.url = "$RECORDINGS/samples-1/${p.file}" }
+        c
+    }
+    catch { _ => fail Problem { message:"Cannot read $file or $root/packs.json. Restore the data folder beside Automusic." } }
+}
+
+fn instrument_index(c: Catalog, name: str) -> Option<u64> {
+    for i in 0..c.instruments.len() { if c.instruments[i].name==name { return .Some(i) } }
+    .None
+}
+
+pub fn pitch_name(n: u64) -> str {
+    let names = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]
+    "${names[n%12]}${(n/12).to_i64()-1}"
+}
+
+pub fn display_instrument(id: str) -> str {
+    let name = std.bytes.Bytes.new(); let first = true
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c==45 || c==95 { name.push_byte(32); first = true; continue }
+        name.push_byte(if first && c>=97 && c<=122 { c-32 } else { c })
+        first = false
+    }
+    std.bytes.Bytes.into_str_lossy(move name)
+}
+
+// Older scores use the instrument ID and zero-based track index when
+// no part name was supplied. Keep a musician’s own names verbatim.
+fn voice_name(a:Part,i:u64) -> str {
+    if a.name.trim()!="" && a.name!="${a.instrument}_$i" && a.name!=a.instrument { return a.name.clone() }
+    let id = std.text.strip_prefix(a.instrument,"concert-") ?? a.instrument.clone()
+    for suffix in ["-expressive","-vibrato","-staccato"] {
+        if id.ends_with(suffix) { id = id[0..id.len()-suffix.len()].clone() }
+    }
+    display_instrument(id)
+}
+pub fn part_label(p:Piece,i:u64) -> str {
+    let a = p.parts[i]
+    let name = voice_name(a,i)
+    if a.name.trim()!="" && a.name!="${a.instrument}_$i" && a.name!=a.instrument { return name }
+    let count = 0u64; let rank = 0u64
+    for j in 0..p.parts.len() {
+        if voice_name(p.parts[j],j)==name { count+=1; if j<=i { rank+=1 } }
+    }
+    if count>1 { "$name $rank" } else { name }
+}

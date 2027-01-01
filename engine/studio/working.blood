@@ -1,0 +1,64 @@
+namespace studio
+
+// A working copy is local to one score. Store each distinct performance once.
+// The only mutable file is the small index. A crash before the rename leaves
+// the last complete index and all its scores available.
+@derive(std.Json)
+pub struct Point { pub what:str, pub stamp:str, pub time:f64 }
+@derive(std.Json)
+pub struct Working {
+    pub balance:bool = false, pub original:str = "", pub head:str = "", pub source:str = ""
+    pub back:Vec<Point> = [], pub forth:Vec<Point> = []
+}
+pub fn source_id(text:str) -> str { digest(std.bytes.of_str(text)) }
+pub fn is_midi(path:str) -> bool {
+    let name = std.text.ascii_lower_str(path)
+    name.ends_with(".mid") || name.ends_with(".midi")
+}
+/// What a file holds, to see that it changed: its text, or a mark of a MIDI file.
+pub fn source_of(path:str) -> str needs { std.sys.Fs } {
+    let name = std.text.ascii_lower_str(path)
+    try {
+        if is_midi(name) { digest(std.sys.Fs.read(path)?) }
+        else if name.ends_with(".json") || name.ends_with(".ts") { std.sys.Fs.read_text(path)? } else { "" }
+    } catch { _ => "" }
+}
+pub fn working(path:str) -> Working needs { std.sys.Fs } fails { Problem } {
+    if path=="" || !(try { std.sys.Fs.stat("$path.work")?.kind==.File } catch { _ => false }) { return Working {} }
+    std.json.decode<Working>(read_text("$path.work")?) ?? fail Problem { message:"Cannot read $path.work. The original and edit files are still available." }
+}
+pub fn snapshot(path:str,stamp:str) -> Piece needs { std.sys.Fs } fails { Problem } {
+    if stamp.len()!=64 || stamp.contains("/") || stamp.contains("\\") { fail Problem { message:"Invalid edit reference." } }
+    let text = read_text("$path.edit.$stamp")?
+    if source_id(text)!=stamp { fail Problem { message:"An edit file changed on disk." } }
+    read_piece(text)?
+}
+pub fn preserve(path:str,p:Piece) -> str needs { std.sys.Fs } fails { Problem } {
+    let text = write_piece(p)
+    let stamp = source_id(text)
+    let file = "$path.edit.$stamp"
+    if !(try { std.sys.Fs.stat(file)?.kind==.File } catch { _ => false }) { save_text(file,text)? }
+    else if read_text(file)?!=text { fail Problem { message:"An edit file changed on disk. Save a copy." } }
+    stamp
+}
+pub fn publish_work(path:str,state:Working,expected:str) needs { std.sys.Fs } fails { Problem } {
+    let prior = working(path)?
+    if prior.head!=expected { fail Problem { message:"Another window changed this piece. Both versions were kept." } }
+    try { std.sys.Fs.write_atomic("$path.work",std.bytes.of_str(std.json.encode(state)))? }
+    catch { _ => fail Problem { message:"Could not keep the edit. Check the folder permissions and free space." } }
+}
+pub fn original_score(path:str) -> Piece needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    original_file(path,catalog()?)?
+}
+fn working_text(path:str,c:Catalog) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let state = working(path)?
+    if state.head=="" || state.head==state.original {
+        return if is_midi(path) { write_piece(original_file(path,c)?) } else { read_text(path)? }
+    }
+    let text = write_piece(snapshot(path,state.head)?)
+    if !std.text.ascii_lower_str(path).ends_with(".ts") { return text }
+    let result = evaluate("import { rewrite } from 'automusic'\nexport default rewrite(JSON.parse(${std.json.encode(text)}))",c)?
+    let made = std.json.decode<Converted>(result) ?? fail Problem { message:"Cannot prepare this working score." }
+    if version(typescript(made.source,c)?)!=state.head { fail Problem { message:"The working score did not round trip." } }
+    made.source
+}

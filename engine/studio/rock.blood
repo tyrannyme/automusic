@@ -1,0 +1,228 @@
+namespace studio
+
+fn position(name: str) -> f64 {
+    if name=="rock-kit" || name=="jazz-kit" || name=="disco-kit" { return -6.0 }
+    if name=="electric-bass" || name=="picked-bass" || name=="upright-bass" { return -9.25 }
+    if name=="lead-guitar" { return -9.45 }
+    if name=="rhythm-guitar" { return -10.4 }
+    if name=="piano" || name=="felt-piano" || name=="harpsichord" { return -11.7 }
+    if name=="solo-violin" || name=="solo-violin-legato" { return -14.0 }
+    -15.0
+}
+
+fn cut_stereo(mut y: [f32], hz: f64) {
+    let f = butter(hz,true)
+    filter(mut y,f.b.to_f32(),f.a1.to_f32(),f.a2.to_f32(),true)
+}
+
+fn percentile(mut levels: Vec<f32>, fraction: f64) -> f32 {
+    levels.sort_by { a,b => if a<b { .Less } else if a>b { .Greater } else { .Equal } }
+    let at = (levels.len()-1).to_f64()*fraction
+    let lo = levels[at.floor().to_u64()]
+    let hi = levels[at.ceil().to_u64()]
+    let f = at.fract()
+    if f<0.5 { lo+(hi-lo)*f.to_f32() } else { hi-(hi-lo)*(1.0-f).to_f32() }
+}
+
+fn control(mut y: [f32], ch: u64, width: u64, knee: f32, power: f32) {
+    let n = y.len()/ch
+    let mean = Vec.filled(n,0.0f32)
+    for i in 0..n {
+        let a = y[i*ch]
+        let b = y[i*ch+ch-1]
+        mean[i] = (a*a+b*b)*0.5
+    }
+    let env = box(mean,width)
+    let levels: Vec<f32> = []
+    for i in 0..n {
+        env[i] = env[i].max(1.0e-9).sqrt()
+        if i%128==0 { levels.push(env[i]) }
+    }
+    let threshold = (percentile(mut levels,0.91)*knee).max(0.000001)
+    for i in 0..n {
+        if env[i]>threshold {
+            let g = compression_power(env[i]/threshold,-power)
+            for c in 0..ch { y[i*ch+c] *= g }
+        }
+    }
+}
+
+fn add_live(mut y: [f32], time: f64, gain: f32) needs { Fourier } {
+    let ir = live_response(time,170)
+    for c in 0u64..2 {
+        let wet = convolve(channel(y,c),channel(ir,c))
+        for i in 0..wet.len() { y[i*2+c] += gain*wet[i] }
+    }
+}
+
+fn rock_perform(mut y: [f32], name: str) needs { Fourier } {
+    if name=="rhythm-guitar" {
+        cut_stereo(mut y,98.0)
+        let band = y.to_vec()
+        band32(mut band,1260,3800,2)
+        for i in 0..y.len() { y[i] += 0.24*band[i] }
+    } else if name=="picked-bass" {
+        cut_stereo(mut y,37.0)
+        let band = y.to_vec()
+        for x in mut band { x = saturation(8.0*x) }
+        band32(mut band,615,2100,2)
+        for i in 0..y.len() { y[i] += 0.33*band[i] }
+        control(mut y,2,3264,0.65,0.81)
+    } else if name=="piano" { cut_stereo(mut y,161.0) }
+    else if name=="solo-violin" || name=="solo-violin-legato" {
+        control(mut y,2,3600,0.84,0.7)
+        add_live(mut y,0.91,0.19)
+    }
+}
+
+fn rock_pick(mut out: [f32], raw: [f32], rate: f64, dur: f64, v: f64, how: str, variant: u64) {
+    let var = variant.to_f64()
+    let count = ((dur+0.089)*RATE).to_u64()
+    let hammer = how=="hammer"
+    let cursor = 0.0f64
+    for i in 0..std.num.min(count,out.len()) {
+        let t = i.to_f64()/RATE
+        let vib = (0.18+0.038*var)*smooth((t-0.134)/0.21)
+        let cents = (2.0*std.f64.PI*((5.05+0.19*var)*t+0.15*t*t)+0.4*var).sin()*vib
+        cents += 0.065*(-t/0.052).exp()+0.008*(var-2.0)
+        if how=="bend" || how=="half-bend" {
+            cents -= (if how=="bend" { 2.0 } else { 1.0 })*(1.0-smooth((t-0.012)/(dur*0.4).min(0.125)))
+            let r = (t-0.145)/0.044
+            cents += 0.12*(-r*r).exp()
+        } else if how=="double-bend" {
+            let attack = smooth((t-0.009)/(dur*0.23).min(0.108))
+            let dip = smooth((t/dur-0.39)/0.17)-smooth((t/dur-0.57)/0.14)
+            cents -= 2.0*(1.0-attack)+1.92*dip
+            let r = (t/dur-0.73)/0.052
+            cents += 0.16*(-r*r).exp()
+        } else if how=="fall" { cents -= 1.72*smooth((t-dur+0.105)/0.155) }
+        else if how=="slide" { cents -= 3.0*(1.0-smooth(t/0.058)) }
+        else if hammer { cents -= 0.23*(-t/0.013).exp() }
+        cursor += rate*bend_ratio(cents/12.0)
+        let pos = cursor+(if hammer { (0.039+0.003*var)*RATE } else { 0.0 })
+        let x = interpolate(raw,pos,1,0)
+        x *= smooth(t/(if hammer { 0.009 } else { 0.0016 }))
+        x *= (1.0+3.8*t).min(3.65)
+        x *= (-(t-dur).max(0.0)/(if hammer { 0.009 } else { 0.014 })).exp()
+        x *= smooth(((count-1).to_f64()/RATE-t)/0.009)
+        out[i] += (x*(v/97.0).pow(1.38)*(if hammer { 0.66 } else { 1.0 })).to_f32()
+    }
+}
+
+fn rock_lead(mut out: [f32], lib: Library, p: Piece, part: Part) needs { Fourier } {
+    let y = Vec.filled(out.len()/2,0.0f32)
+    if lib.keys.maps.get_view("muted-guitar") is .Some(rows) {
+        for i in 0..part.notes.len() {
+            let note = part.notes[i]
+            let now = seconds(p,note[0])
+            let dur = seconds(p,note[0]+note[2])-now
+            let var = (13*i+note[1].to_u64())%4
+            let how = part.techniques[i]
+            let s = rows.samples[nearest_wire(rows,note[1],var==3 && how!="bend")]
+            if lib.keys.recordings.get_view("muted-guitar/${s.file}") is .Some(raw) {
+                let r = std.f64.pow(2.0,(note[1]-s.midi-s.tune/100.0)/12.0)
+                if dur>0.0 { rock_pick(mut y[frames(now)..],direct(raw),r,dur,note[3],how,var) }
+            }
+        }
+    }
+    let second = part.take==2
+    let file = if second { "Marshall.wav" } else { "Bogner.wav" }
+    if lib.sounds.get_view(file) is .Some(ir) {
+        tone(mut y,134.0,true)
+        brighten(mut y,1260.0,0.58)
+        y = tube(y,1.83,0.17)
+        low_cut(mut y,182.0,790,2500,0.51)
+        y = tube(y,2.09,0.07)
+        let z = convolve(y,ir.pcm)
+        tone(mut z,150.0,true)
+        brighten(mut z,1590.0,0.49)
+        tone(mut z,7100.0,false)
+        control(mut z,1,2496,0.78,0.79)
+        let pan: f64 = if second { 0.31 } else { -0.04 }
+        for i in 0..z.len() {
+            out[2*i] = z[i]*(1.0-pan).to_f32().sqrt()
+            out[2*i+1] = z[i]*(1.0+pan).to_f32().sqrt()
+        }
+        tone(mut z,3570.0,false)
+        tone(mut z,415.0,true)
+        repeats(mut out,z,[0.0177,0.027,0.25,0.333,0.5,0.75],[0.12,0.012,0.05,0.15,0.084,0.018],[0.012,0.13,0.19,0.037,0.065,0.032])
+    }
+}
+
+fn metal(n: u64) -> bool {
+    n==42 || n==44 || n==46 || n==49 || n==51 || n==52 || n==53 || n==55 || n==57 || n==59
+}
+
+fn rock_hit(mut out: [f32], keys: KeyBanks, rows: KeySet, at: u64, n: u64, layer: f64, variant: u64, amount: f32) {
+    if at>=out.len()/2 { return }
+    let file = rows.samples[drum_sample(rows,n,layer)].file
+    if keys.recordings.get_view("rock-kit/$file") is .Some(raw) {
+        let speed: f64 = match n { 43 => 1.125,47 => 1.08,48 => 1.21,50 => 1.33,38 => 1.045,40 => 1.015,41 => 0.95,52 => 0.87,_ => 1.0 }
+        let r = speed*(1.0+(variant.to_f64()-2.0)*(if n==36 || n==38 || n==40 { 0.005 } else { 0.009 }))
+        let x = shifted(raw,r)
+        let y = Vec.filled(x.len(),0.0f32)
+        for i in 0..x.len() { y[i] = x[i].to_f32() }
+        let pan = 0.0f64
+        let target = 0.0f32
+        let decay = 0.0f32
+        if n==36 {
+            tone(mut y,40.0,true)
+            low_cut(mut y,0.0,2350,5100,0.74)
+            decay = 3.8; target = 0.21
+        } else if n==38 || n==40 || n==37 {
+            tone(mut y,101.0,true)
+            let band = y.clone()
+            let top = y.clone()
+            band32(mut band,155,258,1)
+            tone(mut top,3300.0,true)
+            for i in 0..y.len() { y[i] += 0.37*band[i]+0.46*top[i] }
+            decay = 1.3; target = 0.202
+        } else if drum_key(n)==41 || drum_key(n)==45 {
+            tone(mut y,53.0,true)
+            brighten(mut y,2200.0,0.52)
+            decay = 2.1; target = 0.18
+            pan = match n { 41 => 0.44,43 => 0.32,45 => 0.14,47 => -0.08,48 => -0.25,_ => -0.35 }
+        } else {
+            tone(mut y,715.0,true)
+            brighten(mut y,5900.0,0.36)
+            pan = match n { 49 => -0.66,57 => 0.62,55 => 0.18,51 => 0.41,53 => 0.36,42 => -0.33,46 => -0.32,52 => -0.52,_ => 0.0 }
+            target = if n==49 || n==57 || n==52 || n==55 { 0.049 } else { 0.031 }
+        }
+        if decay>0.0 { for i in 0..y.len() { y[i] *= exp32(-i.to_f32()/48000.0*decay) } }
+        let squares = Vec.filled(std.num.min(y.len(),5040u64),0.0f32)
+        for i in 0..squares.len() { squares[i] = y[i]*y[i] }
+        let g = target/(pairwise(squares)/squares.len().to_f32()+1.0e-13).sqrt()
+        for i in 0..std.num.min(y.len(),out.len()/2-at) {
+            out[2*(i+at)] += y[i]*g*(1.0-pan).to_f32().sqrt()*amount
+            out[2*(i+at)+1] += y[i]*g*(1.0+pan).to_f32().sqrt()*amount
+        }
+    }
+}
+
+fn rock_kit(mut y: [f32], keys: KeyBanks, p: Piece, part: Part) needs { Fourier } {
+    let count = [0u64;128]
+    let cym = Vec.filled(y.len(),0.0f32)
+    if keys.maps.get_view("rock-kit") is .Some(rows) {
+        for note in part.notes {
+            let n = note[1].to_u64()
+            let v = note[3]
+            let at = frames(seconds(p,note[0]))
+            let turn = count[n]
+            count[n] += 1
+            let var = (turn*7+n+(note[0]*5.0).to_u64())%5
+            let layer = if v<74.0 { 0.54 } else if v<91.0 || turn%5==1 || turn%5==3 { 0.74 } else { 0.89 }
+            let g = (v/103.0).pow(1.64).to_f32()
+            if n==38 && v>88.0 { rock_hit(mut y,keys,rows,at+124,40,0.74,4-var,(0.27*(v/105.0)).to_f32()) }
+            if metal(n) { rock_hit(mut cym,keys,rows,at,n,layer,var,g) }
+            else { rock_hit(mut y,keys,rows,at,n,layer,var,g) }
+        }
+    }
+    for a in mut y { a = 0.65*a+0.24*saturation(a*3.1) }
+    add_live(mut y,0.51,0.34)
+    for i in 0..y.len() { y[i] += cym[i] }
+    let ir = live_response(0.51,170)
+    for c in 0u64..2 {
+        let wet = convolve(channel(cym,c),channel(ir,c))
+        for i in 0..wet.len() { y[i*2+c] += 0.14*wet[i] }
+    }
+}

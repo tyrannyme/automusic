@@ -1,0 +1,202 @@
+namespace studio
+
+@derive(std.Json,Copy)
+pub struct Options {
+    start: f64 = 0.0
+    end: Option<f64> = .None
+    lufs: Option<f64> = .None
+    stems: bool = false
+    mono: bool = false
+    @std.Json(rename: "loop")
+    looping: bool = false
+}
+
+@derive(Copy)
+struct Window { start: u64, span: u64, offset: u64, count: u64, channels: u64 }
+
+fn window(p: Piece, o: Options) -> Window fails { Problem } {
+    let length = seconds(p,p.length)
+    let ch = if o.mono { 1u64 } else { 2u64 }
+    let first = 0u64
+    let offset = 0u64
+    let count = 0u64
+    let span = 0u64
+    if o.lufs is .Some(target) {
+        if target< -30.0 || target> -10.0 { fail Problem { message:"Choose loudness from -30 to -10 LUFS." } }
+    }
+    if o.looping {
+        if o.start!=0.0 || o.end is .Some(_) { fail Problem { message:"Leave out start and end when rendering a loop." } }
+        if length>891.0 { fail Problem { message:"The loop and its nine-second tail must fit in 15 minutes." } }
+        count = frames(length)
+        span = count+432000
+    } else {
+        let end = o.end ?? length
+        if o.start<0.0 || o.start>=end || end>length+0.01 || end>1.0e10 {
+            fail Problem { message:"Choose a start and end inside the piece." }
+        }
+        let whole = p.mix=="rock"
+        first = if whole { 0u64 } else { frames((o.start-4.0).max(0.0)) }
+        let stop = if o.end is .Some(_) { frames(end) } else { frames(length+3.0) }
+        if whole && length>897.0 { fail Problem { message:"The rock mix needs the whole piece to fit in 15 minutes." } }
+        offset = frames(o.start)-first
+        count = stop-frames(o.start)
+        span = if whole { frames(length+3.0) } else { stop-first }
+    }
+    if span>43200000 || count<24000 || offset+count>span { fail Problem { message:"Render between half a second and 15 minutes at a time." } }
+    Window { start:first,span,offset,count,channels:ch }
+}
+
+pub struct Stem { name: str, audio: Vec<f32> }
+pub struct Mix {
+    bus: Vec<f32> = []
+    audio: Vec<f32>
+    stems: Vec<Stem>
+    channels: u64
+    held_back: bool
+    room: [f64;2] = [0.0,0.0]     // see headroom
+    stems_off_by: f32
+    target: f64
+}
+
+fn cut(x: [f32], w: Window, looping: bool) -> Vec<f32> {
+    let y = Vec.filled(w.count*w.channels,0.0f32)
+    let n = if looping { w.span } else { w.count }
+    for i in 0..n {
+        let j = (w.offset+i)*2
+        let k = if looping { i%w.count } else { i }
+        if w.channels==1 { y[k] += (x[j]+x[j+1])*0.5 }
+        else { y[k*2] += x[j]; y[k*2+1] += x[j+1] }
+    }
+    y
+}
+
+fn fade(mut y: [f32], ch: u64, o: Options) {
+    if o.looping { return }
+    let short = std.num.min(4363u64,y.len()/ch/5)
+    let width = if o.end is .Some(_) { short } else { 48000u64 }
+    if o.start!=0.0 {
+        for i in 0..short {
+            let a = i.to_f64()*(1.0/(short-1).to_f64())
+            for c in 0..ch { y[i*ch+c] = (y[i*ch+c].to_f64()*a).to_f32() }
+        }
+    }
+    for i in 0..width {
+        let a = if i+1==width { 0.0 } else { 1.0-i.to_f64()*(1.0/(width-1).to_f64()) }
+        for c in 0..ch {
+            let j = y.len()-(width-i)*ch+c
+            y[j] = (y[j].to_f64()*a).to_f32()
+        }
+    }
+}
+
+fn level_sample(value: f32, gain: f64, limited: bool) -> f32 {
+    if limited { value*gain.to_f32() } else { (value.to_f64()*gain).to_f32() }
+}
+
+fn quantize(x: f64) -> f32 fails { Problem } {
+    let integer = (x*32768.0).round_ties_even()
+    if integer.abs()>=32768.0 { fail Problem { message:"The loop exceeds 16-bit range. Lower --lufs." } }
+    (integer/32768.0).to_f32()
+}
+
+fn check_instruments(p: Piece, lib: Library) -> bool fails { Problem } {
+    let solo = false
+    for part in p.parts { solo = solo || part.solo }
+    for part in p.parts {
+        if part.mute || (solo && !part.solo) { continue }
+        let name = part.instrument
+        let found = soloist(name) || is_keys(name) || is_piano(name) || is_synth(name) || lib.orchestra.sections.contains(name) || name=="orchestra-kit"
+        if name.starts_with("concert-") { found = lib.concert.sections.contains(concert_name(name,36.0)) }
+        for bank in lib.maps { if bank.name==name { found = true } }
+        if !found { fail Problem { message:"No sample map for $name." } }
+    }
+    solo
+}
+
+pub fn mixdown(p: Piece, lib: Library, o: Options, unscaled: bool = false) -> Mix needs { std.tasks.Tasks, Fourier } fails { Problem } {
+    let w = window(p,o)?
+    let solo = check_instruments(p,lib)?
+    let dry = Vec.filled(w.span*2,0.0f32)
+    let stems: Vec<Stem> = []
+    // Keep at most 512 MiB of completed parts waiting to enter the mix.
+    let batch = std.num.max(1u64,67108864/w.span)
+    let at = 0u64
+    while at<p.parts.len() {
+        let end = std.num.min(p.parts.len(),at+batch)
+        let tracks = std.tasks.par_map(p.parts[at..end]) { part =>
+            if part.mute || (solo && !part.solo) { Vec.new<f32>() } else { track(lib,p,part,w.start,w.span) }
+        }
+        for j in 0..tracks.len() {
+            let x = tracks[j]
+            if x.is_empty() { continue }
+            for i in 0..x.len() { dry[i] += x[i] }
+            if o.stems {
+                let number = at+j+1
+                let name = if number<10 { "part-0$number.wav" } else { "part-$number.wav" }
+                stems.push(Stem { name:move name,audio:cut(x,w,o.looping) })
+            }
+        }
+        at = end
+    }
+    finish_mix(p,lib,o,w,move dry,move stems,unscaled)?
+}
+
+fn finish_mix(p: Piece, lib: Library, o: Options, w: Window, move dry: Vec<f32>, move stems: Vec<Stem>, unscaled: bool, monitor:bool = false)
+    -> Mix needs { Fourier,std.tasks.Tasks } fails { Problem } {
+    let top = 0.0f32
+    for x in dry { top = top.max(x.abs()) }
+    if top<1.0e-6 || !top.is_finite() { fail Problem { message:"Nothing sounds here. Check the notes, time range and mutes." } }
+    if p.room!=0.0 {
+        let wet = room(p,lib,dry)?
+        for i in 0..dry.len() { dry[i] += wet[i] }
+        if o.stems { stems.push(Stem { name:"room.wav",audio:cut(wet,w,o.looping) }) }
+    } else if o.stems { stems.push(Stem { name:"room.wav",audio:Vec.filled(w.count*w.channels,0.0f32) }) }
+    let y = cut(dry,w,o.looping)
+    let ch = w.channels
+    let rock = p.mix=="rock"
+    if !rock { fade(mut y,ch,o) }
+    let env = envelope(p,y,ch,w.start+w.offset,o.looping)
+    if rock { fade(mut env,ch,o) }
+    let before = if rock { y.clone() } else { Vec.new<f32>() }
+    for i in 0..y.len() { y[i] *= env[i] }
+    if unscaled { return Mix { audio:move y,stems:[],channels:ch,held_back:false,stems_off_by:0.0,target:0.0 } }
+    let level = loudness(y,ch)
+    if !level.is_finite() { fail Problem { message:"That passage is silent. Choose a range where something plays." } }
+    let target = o.lufs ?? (if rock { -11.6f64 } else { -18.0f64 })
+    let ceiling = if o.looping { db(-2.0) } else if rock { 0.825 } else { db(-1.5) }
+    let requested = db(target-level+p.master+3.0)
+    let allowed = ceiling/peak(y,ch)
+    let gain = requested.min(allowed)
+    let limited = allowed<requested
+    let room = [20.0*(requested/allowed).max(1.0).log10(),20.0*(allowed/requested).max(1.0).log10()]
+    if monitor {
+        for i in 0..env.len() { env[i] = level_sample(env[i],gain,limited) }
+        return Mix { room,bus:move env,audio:[],stems:[],channels:ch,held_back:limited,stems_off_by:0.0,target }
+    }
+    let total = if o.stems { Vec.filled(y.len(),0.0f32) } else { Vec.new<f32>() }
+    for stem in mut stems {
+        if !rock { fade(mut stem.audio,ch,o) }
+        for i in 0..y.len() {
+            let value = stem.audio[i]
+            let a = if rock { value*level_sample(env[i],gain,limited) } else { level_sample(value*env[i],gain,limited) }
+            let b = if o.looping && !rock && !limited { quantize((value*env[i]).to_f64()*gain)? }
+                else if o.looping { quantize(a.to_f64())? } else { a }
+            stem.audio[i] = b
+            total[i] += b
+        }
+    }
+    let difference = 0.0f32
+    for i in 0..y.len() {
+        if o.looping && o.stems { y[i] = quantize(total[i].to_f64())?; continue }
+        let a = if rock { before[i]*level_sample(env[i],gain,limited) } else { level_sample(y[i],gain,limited) }
+        y[i] = if o.looping && !rock && !limited { quantize(y[i].to_f64()*gain)? }
+            else if o.looping { quantize(a.to_f64())? } else { a }
+        if o.stems { difference = difference.max((total[i]-y[i]).abs()) }
+    }
+    Mix { room,audio:move y,stems:move stems,channels:ch,held_back:requested>gain*1.0001,stems_off_by:difference,target }
+}
+
+pub fn render(p: Piece, lib: Library) -> Vec<f32> needs { std.tasks.Tasks, Fourier } fails { Problem } {
+    let m = mixdown(p,lib,Options {})?
+    move m.audio
+}

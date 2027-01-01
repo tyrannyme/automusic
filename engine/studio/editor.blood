@@ -1,0 +1,261 @@
+namespace studio
+
+// A passage retains the dry tracks, including pre-roll. Editing a note
+// rebuilds just its part, then sums in score order and re-runs the bus.
+pub struct Timeline {
+    library: Library
+    score: Piece, options: Options, dry: Vec<Vec<f32>>, audio: Vec<f32>, cursor: u64 = 0
+    pub room: [f64;2] = [0.0,0.0]  // see headroom
+    known: Vec<str> = []          // instruments whose whole bank is in the library
+}
+
+pub fn Timeline.position(t: Timeline) -> f64 { t.options.start+t.cursor.to_f64()/RATE }
+
+pub fn Timeline.seek(mut t: Timeline, at: f64) {
+    let last = (t.audio.len()/2).to_f64()/RATE
+    t.cursor = frames((at-t.options.start).clamp(0.0,last))
+}
+
+// Pull interleaved stereo into the caller's buffer. The caller supplies the
+// audio sink. A short read pads with silence and returns frames consumed.
+pub fn Timeline.pull(mut t: Timeline, mut output: [f32]) -> u64 {
+    let count = std.num.min(output.len()/2,t.audio.len()/2-t.cursor)
+    for j in 0..count*2 { output[j] = t.audio[t.cursor*2+j] }
+    for j in count*2..output.len() { output[j] = 0.0 }
+    t.cursor += count
+    count
+}
+
+pub fn waveform(x: [f32], channels: u64, width: u64) -> Vec<[f32;2]> {
+    let result: Vec<[f32;2]> = []
+    if channels==0 { return result }
+    let length = x.len()/channels
+    let n = std.num.min(width,length)
+    for i in 0..n {
+        let first = i*length/n*channels
+        let end = (i+1)*length/n*channels
+        let lo = x[first]
+        let hi = lo
+        for j in first..end { lo = lo.min(x[j]); hi = hi.max(x[j]) }
+        result.push([lo,hi])
+    }
+    result
+}
+
+fn sum_preview(p: Piece, lib: Library, o: Options, w: Window, tracks: [Vec<f32>], index: u64, replacement: [f32])
+    -> (Vec<f32>,[f64;2]) needs { Fourier,std.tasks.Tasks } fails { Problem } {
+    // A rock track is levelled over the whole piece. For a passage edit
+    // keep only complete overlap-add blocks feeding this cut. Include the
+    // previous block's tail and preserve the original FFT size and phase.
+    let slice = w
+    let first = 0u64
+    let taps = frames(LIVE_SECONDS)
+    let block = room_block(taps)
+    if block>0 && index<tracks.len() && p.mix=="rock" && room_name(p)=="live-room" && w.span>block {
+        let stride = block-taps+1
+        first = (std.num.max(w.offset,taps-1)-(taps-1))/stride*stride
+        let last = std.num.min(w.span,((w.offset+w.count+stride-1)/stride)*stride)
+        if last-first<=block && first>=stride { first -= stride }
+        slice.start += first
+        slice.offset -= first
+        slice.span = std.num.min(w.span-first,std.num.max(last-first,block+1))
+    }
+    let dry = Vec.filled(slice.span*2,0.0f32)
+    for i in 0..tracks.len() {
+        let x = if i==index { replacement } else { tracks[i].view_of() }
+        if !x.is_empty() { for j in 0..dry.len() { dry[j] += x[2*first+j] } }
+    }
+    let silent = for sample in dry { if sample!=0.0 { break false } } else { true }
+    if silent { return (Vec.filled(w.count*2,0.0f32),[0.0f64,0.0]) }
+    let mix = finish_mix(p,lib,o,slice,move dry,[],false)?
+    (move mix.audio,mix.room)
+}
+
+pub fn preview(p: Piece, start: f64, end: Option<f64>) -> Timeline
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra } fails { Problem } {
+    preview_with(p,Options { start,end })?
+}
+
+fn preview_with(p: Piece,o: Options) -> Timeline
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra } fails { Problem } {
+    let w = window(p,o)?
+    let c = catalog()?
+    expand_score(mut c,p)?
+    let lib = prepare(p,banks(c,p)?)?
+    let solo = check_instruments(p,lib)?
+    let tracks = std.tasks.par_map(p.parts[..]) { part =>
+        if part.mute || (solo && !part.solo) { Vec.new<f32>() } else { track(lib,p,part,w.start,w.span) }
+    }
+    let (audio,room) = sum_preview(p,lib,o,w,tracks,tracks.len(),[])?
+    let known = [a.instrument.clone() for a in p.parts if !a.mute && (!solo || a.solo) && ready(a.instrument)]
+    Timeline { library:move lib,score:p.clone(),options:o,dry:move tracks,audio:move audio,known:move known,room }
+}
+
+// These families load their whole bank on first use. For other families
+// an edit can select a recording that was absent from the original score.
+fn ready(name: str) -> bool {
+    is_synth(name) || electric(name) || name=="rock-kit" || name=="disco-kit" || soloist(name)
+}
+
+// A short, isolated attack for immediate feedback while the worker remixes.
+// No transport changes, room, mastering, or device access.
+pub fn Timeline.strike(t: Timeline, e: NoteEdit) -> Vec<f32>
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra } fails { Problem } {
+    let note = changed_note(t.score,e)?
+    if e.remove || (!t.dry.is_empty() && t.dry[e.part].is_empty()) { return [] }
+    let part = t.score.parts[e.part].clone()
+    let dur = (seconds(t.score,note[0]+note[2])-seconds(t.score,note[0])).clamp(0.035,0.42)
+    note[0] = 0.0
+    note[2] = dur*2.0
+    part.notes = [move note]
+    part.techniques = [part.techniques[e.index].clone()]
+    part.cc = []; part.ride = []; part.bend = []
+    let p = Piece { format:1,parts:[move part],length:1.0,room:0.0,mix:t.score.mix.clone() }
+    let y = if t.known.contains(p.parts[0].instrument) { track(t.library,p,p.parts[0],0,24000) }
+        else {
+            let c = catalog()?
+            expand_score(mut c,p)?
+            let lib = prepare(p,banks(c,p)?)?
+            track(lib,p,p.parts[0],0,24000)
+        }
+    let gain = (0.75/peak(y,2).max(0.75)).to_f32()
+    for i in 0..y.len() { y[i] *= gain*(((24000-i/2).to_f32()/960.0).min(1.0)) }
+    y
+}
+
+pub fn Timeline.apply(mut t: Timeline, change: NoteEdit)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra } fails { Problem } {
+    let p = edited(t.score,change)?
+    t.follow(p)?
+}
+
+// What every part shares while it plays. Names, the room and the levels of
+// the whole mix come after the parts.
+fn frame(p: Piece) -> str {
+    let q = p.clone()
+    q.parts = []; q.title = ""; q.sections = []; q.room = 0.0; q.master = 0.0; q.ride = []
+    version(q)
+}
+fn same_sound(a: Part, b: Part) -> bool {
+    if a.instrument!=b.instrument || a.notes!=b.notes || a.gain!=b.gain || a.pan!=b.pan { return false }
+    let x = a.clone(); let y = b.clone()
+    x.name = ""; y.name = ""; x.mute = false; y.mute = false; x.solo = false; y.solo = false
+    version(Piece { format:1,parts:[move x] })==version(Piece { format:1,parts:[move y] })
+}
+/// Bring a finished mix to another version of its score. Only parts that
+/// changed are played again, then the room and the master run over the sum.
+/// The result is the one a full render gives, to the last sample.
+pub fn Timeline.follow(mut t: Timeline, p: Piece)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra } fails { Problem } {
+    let o = t.options; let was = t.score.clone()
+    if t.dry.len()!=was.parts.len() || t.dry.is_empty() || frame(was)!=frame(p) || (was.room==0.0 && p.room!=0.0) {
+        let at = t.position()
+        let next = preview_with(p,o)?
+        next.seek(at)
+        t = move next
+        return
+    }
+    let w = window(p,o)?
+    let solo = false
+    for a in p.parts { solo = solo || a.solo }
+    let from: Vec<u64> = []; let used = [false for i in 0..was.parts.len()]
+    let fresh: Vec<u64> = []
+    for i in 0..p.parts.len() {
+        let a = p.parts[i]; let hit = was.parts.len()
+        if !a.mute && (!solo || a.solo) {
+            for n in 0..was.parts.len()+1 {
+                let j = if n==0 { i } else { n-1 }
+                if j<was.parts.len() && !used[j] && !t.dry[j].is_empty() && same_sound(was.parts[j],a) { hit = j; break }
+            }
+            if hit<used.len() { used[hit] = true } else { fresh.push(i) }
+        }
+        from.push(hit)
+    }
+    let played: Vec<Vec<f32>> = []
+    if !fresh.is_empty() {
+        let known = for i in fresh { if !t.known.contains(p.parts[i].instrument) { break false } } else { true }
+        if known { played = std.tasks.par_map(fresh[..]) { i => track(t.library,p,p.parts[i],w.start,w.span) } }
+        else {
+            let c = catalog()?
+            let some = p.clone()
+            some.parts = [p.parts[i].clone() for i in fresh]; some.room = 0.0
+            for a in mut some.parts { a.solo = false }
+            expand_score(mut c,some)?
+            let lib = prepare(some,banks(c,some)?)?
+            let _ = check_instruments(some,lib)?
+            played = std.tasks.par_map(some.parts[..]) { a => track(lib,p,a,w.start,w.span) }
+        }
+    }
+    let dry: Vec<Vec<f32>> = []; let n = 0u64
+    for i in 0..p.parts.len() {
+        if from[i]<used.len() { dry.push(std.mem.replace(mut t.dry[from[i]],[])) }
+        else if n<fresh.len() && fresh[n]==i { dry.push(std.mem.replace(mut played[n],[])); n += 1 }
+        else { dry.push([]) }
+    }
+    t.dry = move dry
+    t.score = p.clone()
+    let (audio,room) = sum_preview(p,t.library,o,w,t.dry,t.dry.len(),[])?
+    t.audio = move audio; t.room = room
+}
+
+fn edit_report(p: Piece, o: Options) -> str
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra } fails { Problem } {
+    let t = preview(p,o.start,o.end)?
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("title",p.title); w.field_f64("position",t.position()); w.field_u64("frames",t.audio.len()/2)
+    w.field_u64("sample_rate",48000); w.key("waveform"); w.begin_array()
+    for pair in waveform(t.audio,2,1024) { w.begin_array(); w.f64(pair[0].to_f64()); w.f64(pair[1].to_f64()); w.end_array() }
+    w.end_array()
+    w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+test "Editing one part recomputes the room and preserves the playhead" {
+    provide { std.sys.Host, std.tasks.PoolTasks, auto.formats.Reader, Fourier, Mpeg, Algebra } {
+        let p = read_piece("{\"format\":1,\"length\":4,\"room\":0.15,\"parts\":[{\"instrument\":\"bell-synth\",\"notes\":[[0,60,1,64]]},{\"instrument\":\"pad-synth\",\"notes\":[[0,65,3,50]]}]}")?
+        let t = preview(p,0.25,.Some(1.75))?
+        let data = [0.0f32;960]
+        assert t.pull(mut data)==480
+        assert t.position()==0.26
+        let before = t.dry[1].clone()
+        t.apply(NoteEdit { part:0,index:0,pitch:.Some(61) })?
+        assert t.dry[1]==before && t.position()==0.26
+        let rebuilt = preview(t.score,0.25,.Some(1.75))?
+        assert rebuilt.audio==t.audio
+        // A part joins, another goes, and the room and the level move.
+        let q = t.score.clone()
+        q.parts.push(Part { instrument:"lead-synth",notes:[[1.0,40.0,1.0,80.0]],techniques:[""] })
+        q.room = 0.4; q.master = -6.0
+        t.follow(q)?
+        assert t.audio==preview(q,0.25,.Some(1.75))?.audio && t.dry[1]==before
+        let _ = q.parts.remove(0)?
+        t.follow(q)?
+        assert t.audio==preview(q,0.25,.Some(1.75))?.audio && t.dry[0]==before
+        t.follow(rebuilt.score)?
+        assert t.audio==rebuilt.audio
+        assert waveform(t.audio,2,45).len()==45
+        t.seek(2.0)
+        assert t.pull(mut data)==0
+        for value in data { assert value==0.0 }
+    }
+}
+
+pub fn loop_preview(p: Piece) -> Timeline
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra } fails { Problem } {
+    preview_with(p,Options { looping:true })?
+}
+
+// Downsample the interleaved mix before combining channels at equal power.
+pub fn analysis_signal(stereo: [f32]) -> Vec<f32> {
+    let pairs = polyphase(stereo,1,4,16,9.0,0.97)
+    let mono: Vec<f32> = []
+    for i in 0..pairs.len()/2 { mono.push((pairs[2*i]+pairs[2*i+1])*0.70710678) }
+    move mono
+}
+
+// A listening session needs the score immediately. Load the editable
+// instruments only when the user requests a change or an exact export.
+pub fn score_only(p: Piece) -> Timeline {
+    Timeline { library:Library {},score:p.clone(),options:Options {},dry:[],audio:[] }
+}

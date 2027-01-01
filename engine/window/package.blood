@@ -1,0 +1,21 @@
+Package {
+    name: "window"
+    ffi: Ffi { symbols: ["stage_ribbons"], common: Link { c_sources: ["ribbons.c"], c_flags: ["-std=gnu23"] } }
+    caps: [.Env, .Process, .Scheduler, .Clock, .Random, .Stdio, .Fs]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "auto.desktop", allow_ffi: true }
+        Dep { name: "auto.projects", caps: [.Env,.Fs,.Clock,.Random] }
+        Dep { name: "auto.wall", allow_ffi: true }
+        Dep { name: "auto.look", allow_ffi: true }
+        Dep { name: "auto.newer", allow_ffi: true }
+        Dep { name: "auto.update", allow_ffi: true }
+        Dep { name: "auto.stage", allow_ffi: true }
+        Dep { name: "auto.fetch", allow_ffi: true }
+        Dep { name: "auto.film", allow_ffi: true, caps: [.Fs,.Process] }
+        Dep { name: "auto.time", allow_ffi: true }
+        Dep { name: "auto.audio", allow_ffi: true }
+        Dep { name: "auto.formats", allow_ffi: true }
+        Dep { name: "studio", caps: [.Stdio,.Fs], allow_ffi: true }
+    ]
+}

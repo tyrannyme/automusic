@@ -1,0 +1,283 @@
+namespace window
+
+// What the first look at a song doesn't show: its title, tempo and length, its
+// parts, and a stretch of bars to hear or export by itself.
+const SHAPE:u32 = 130; const RENAME:u32 = 131; const BARS:u32 = 132
+const ADD_PART:u32 = 133; const REMOVE_PART:u32 = 134
+const LEFT:u32 = 135; const RIGHT:u32 = 136; const HIGHER:u32 = 137; const LOWER:u32 = 138
+const STRONGER:u32 = 139; const SOFTER:u32 = 140; const LONGER:u32 = 141; const SHORTER:u32 = 142
+const SNAP_MENU:u32 = 143; const TOOLS:u32 = 144; const TAKE_MENU:u32 = 145; const ADD_MENU:u32 = 146
+const AIR:u32 = 147; const MASTER:u32 = 148
+const FORM_TITLE:u32 = 150; const FORM_TEMPO:u32 = 151; const FORM_BARS:u32 = 152
+const FORM_FROM:u32 = 153; const FORM_TO:u32 = 154; const FORM_YES:u32 = 155; const FORM_NO:u32 = 156
+const HEAR_BARS:u32 = 157; const ALL_BARS:u32 = 158
+const TAKE_AUDIO:u32 = 160; const TAKE_MIDI:u32 = 161; const TAKE_HD:u32 = 162; const TAKE_UHD:u32 = 163
+const PART_MENU:u32 = 3000; const ADD_GROUP:u32 = 2000
+
+const STEPS:[f64;8] = [1.0,0.5,0.25,0.125,0.3333333333333333,0.16666666666666666,0.08333333333333333,0.0]
+const STEP_NAMES:[str;8] = ["1 beat","1/2 beat","1/4 beat","1/8 beat","1/3 beat","1/6 beat","1/12 beat","Off"]
+
+struct Form {
+    kind:u32 = 0, part:u64 = 0, wrong:str = ""
+    title:str = "", tempo:str = "", bars:str = "", from:str = "", to:str = ""
+}
+fn trimmed(x:f64) -> str {
+    let s = std.text.fmt_f64_fixed_ties_even(x,2)
+    while s.contains(".") && (s.ends_with("0") || s.ends_with(".")) {
+        let dot = s.ends_with(".")
+        s = "${s[..s.len()-1]}"
+        if dot { break }
+    }
+    s
+}
+fn form_words(row:str) -> ui.Id { auto.look.dialog_in().child(row).child("field").child("words") }
+fn Player.ask_form(mut t:Player,mut k:auto.look.Look,kind:u32,part:u64 = 0) {
+    if kind!=CREATE && t.p.parts.is_empty() { return }
+    t.keep_draft()
+    let f = Form { kind,part }
+    if kind==CREATE { f.title = "Untitled"; f.tempo = "80"; f.bars = "8" }
+    if kind==SHAPE { f.title = t.p.title.clone(); f.tempo = trimmed(studio.bpm(t.p)); f.bars = "${studio.bar_count(t.p)}" }
+    if kind==RENAME { f.title = t.part_name(part+1) }
+    if kind==BARS {
+        let here = studio.bar_at(t.p,beat(t.p,t.time.now).clamp(0.0,t.p.length-0.000001))
+        let bars = t.stretch ?? [here,std.num.min(here+3,studio.bar_count(t.p))]
+        f.from = "${bars[0]}"; f.to = "${bars[1]}"
+    }
+    t.form = move f
+    k.focus_on(form_words(if kind==BARS { "from" } else { "title" }))
+}
+fn form_row(mut v:ui.View<auto.look.Do>,k:auto.look.Look,row:str,name:str,id:u32,hint:str,text:str,w:f32,unit:str = "") {
+    v.row(row,ui.Box { h:.Hug,gap:8.0,align:.Center }) { mut v =>
+        v.row("name",ui.Box { w:.Fixed(64.0),h:.Fixed(18.0) }) { mut v => auto.look.words(mut v,"t",name,auto.look.type.BODY,auto.look.color.soft()) }
+        auto.look.field(mut v,k,"field",id,hint,text,w,name)
+        if unit!="" { auto.look.words(mut v,"unit",unit,auto.look.type.BODY,auto.look.color.soft()) }
+    }
+}
+fn Player.form_box(t:Player,k:auto.look.Look,mut v:ui.View<auto.look.Do>) {
+    let f = t.form
+    if f.kind==0 { return }
+    let head = match f.kind { CREATE => "New piano piece", SHAPE => "Title, tempo and length", RENAME => "Rename part", _ => "Only some bars" }
+    auto.look.dialog(mut v,k,head,FORM_NO,{ mut v =>
+        let w = auto.look.size.DIALOG-32.0
+        if f.kind!=BARS { form_row(mut v,k,"title",if f.kind==RENAME { "Name" } else { "Title" },FORM_TITLE,if f.kind==RENAME { "Lead" } else { "Untitled" },f.title,w-72.0) }
+        if f.kind==CREATE || f.kind==SHAPE {
+            form_row(mut v,k,"tempo","Tempo",FORM_TEMPO,"80",f.tempo,72.0,"beats a minute")
+            form_row(mut v,k,"bars","Length",FORM_BARS,"8",f.bars,72.0,"bars")
+        }
+        if f.kind==BARS {
+            form_row(mut v,k,"from","From bar",FORM_FROM,"1",f.from,72.0)
+            form_row(mut v,k,"to","To bar",FORM_TO,"4",f.to,72.0,"of ${studio.bar_count(t.p)}")
+        }
+        if f.wrong!="" { let _ = auto.look.lines(mut v,"wrong",f.wrong,auto.look.type.NOTE,ink(0xffa49c),w,3) }
+        let yes = action(FORM_YES)
+        auto.look.dialog_foot(mut v,k,match f.kind {
+            BARS => [("Export…",auto.look.opens(TAKE_MENU,.Below,"")),("Loop",yes)]
+            CREATE => [("Cancel",action(FORM_NO)),("Create",yes)]
+            _ => [("Cancel",action(FORM_NO)),("Change",yes)]
+        })
+    },auto.look.Sheet { dims:f.kind!=BARS })
+}
+fn whole(text:str) -> Option<u64> { .Some(std.num.parse_u64(text.trim()) ?? return .None) }
+fn decimal(text:str) -> Option<f64> { .Some(std.num.parse_f64(text.trim().replace(",",".")) ?? return .None) }
+/// The bars that are written in the form, when they are bars of this piece.
+fn Player.written_bars(mut t:Player) -> Option<[u64;2]> {
+    let count = studio.bar_count(t.p)
+    let from = whole(t.form.from) ?? 0; let to = whole(t.form.to) ?? 0
+    if from<1 || to<from || to>count { t.form.wrong = "Choose bars from 1 to $count, the first one before the last."; return .None }
+    .Some([from,to])
+}
+fn Player.shape(mut p:studio.Piece,f:Form) fails { studio.Problem } {
+    let tempo = decimal(f.tempo) ?? fail studio.Problem { message:"Write the tempo as a number, such as 96." }
+    let bars = whole(f.bars) ?? fail studio.Problem { message:"Write the length as a number of bars." }
+    p.title = if f.title.trim()=="" { "Untitled" } else { f.title.trim().clone() }
+    if trimmed(studio.bpm(p))!=trimmed(tempo) { studio.set_tempo(mut p,tempo)? }
+    if studio.bar_count(p)!=bars { studio.set_bars(mut p,bars)? }
+}
+fn Player.form_done(mut t:Player) {
+    let f = t.form.clone()
+    if f.kind==CREATE || f.kind==SHAPE {
+        let p = if f.kind==CREATE { piano(t.files.key) } else { t.p.clone() }
+        try { Player.shape(mut p,f)? } catch { studio.Problem { message } => { t.form.wrong = message.clone(); return } }
+        if f.kind==CREATE { t.files.fresh = .Some(move p); t.files.choose = CREATE }
+        else if studio.version(p)!=studio.version(t.p) { t.p = move p; t.edit.request = SHAPE }
+    }
+    if f.kind==RENAME {
+        if f.title.trim()=="" { t.form.wrong = "Write a name."; return }
+        if f.part<t.p.parts.len() && f.title.trim()!=t.part_name(f.part+1) { t.p.parts[f.part].name = f.title.trim().clone(); t.edit.request = RENAME }
+    }
+    if f.kind==BARS {
+        let .Some(bars) = t.written_bars() else { return }
+        t.stretch = .Some(bars)
+        let at = t.stretch_seconds(bars)
+        if t.time.now<at[0] || t.time.now>=at[1] { t.time.go(at[0]) }
+        t.time.playing = true
+    }
+    t.form = Form {}
+}
+fn Player.stretch_seconds(t:Player,bars:[u64;2]) -> [f64;2] {
+    [studio.seconds(t.p,studio.bar_start(t.p,bars[0])),studio.seconds(t.p,studio.bar_start(t.p,bars[1]+1).min(t.p.length))]
+}
+/// The stretch that goes round now, in seconds. None when its bars are gone.
+fn Player.around(t:Player) -> Option<[f64;2]> {
+    let bars = t.stretch ?? return .None
+    if bars[1]>studio.bar_count(t.p) { return .None }
+    .Some(t.stretch_seconds(bars))
+}
+/// True when the form or one of these tools took it.
+fn Player.tools_hear(mut t:Player,mut k:auto.look.Look,d:auto.look.Do) -> bool {
+    match d {
+        .Write { id,text } => {
+            match id {
+                FORM_TITLE => t.form.title = text.clone()
+                FORM_TEMPO => t.form.tempo = text.clone()
+                FORM_BARS => t.form.bars = text.clone()
+                FORM_FROM => t.form.from = text.clone()
+                FORM_TO => t.form.to = text.clone()
+                _ => return false
+            }
+            t.form.wrong = ""
+            return true
+        }
+        .Enter { id } => { if id<FORM_TITLE || id>FORM_TO { return false }; t.form_done(); return true }
+        .Nth { id,n } => match id {
+            SNAP => { t.edit.step = STEPS[n]; return true }
+            RENAME => { t.ask_form(mut k,RENAME,n); return true }
+            ADD_PART => {
+                t.p.parts.push(studio.Part { instrument:t.sounds[n].clone() })
+                t.edit.request = ADD_PART; return true
+            }
+            REMOVE_PART => { t.take_out(n); return true }
+            _ => return false
+        }
+        .Run { id } => match id {
+            CREATE | SHAPE | BARS => { t.ask_form(mut k,id); return true }
+            RENAME => { t.ask_form(mut k,RENAME,t.edit.part); return true }
+            REMOVE_PART => { t.take_out(t.edit.part); return true }
+            ADD_PART => { t.mixer.open = true; k.open_at(ADD_MENU,k.w-360.0,120.0); return true }
+            FORM_YES => { t.form_done(); return true }
+            FORM_NO => { t.form = Form {}; return true }
+            HEAR_BARS => { t.ask_form(mut k,BARS); return true }
+            ALL_BARS => { t.stretch = .None; return true }
+            TAKE_AUDIO | TAKE_MIDI | TAKE_HD | TAKE_UHD => {
+                let .Some(bars) = t.written_bars() else { return true }
+                t.span = .Some(bars); t.form = Form {}; t.files.choose = id
+                return true
+            }
+            LEFT | RIGHT | HIGHER | LOWER | STRONGER | SOFTER | LONGER | SHORTER => { t.nudge(k,id); return true }
+            _ => return false
+        }
+        _ => return false
+    }
+}
+fn Player.take_out(mut t:Player,n:u64) {
+    if t.p.parts.len()<2 || n>=t.p.parts.len() { return }
+    try { let _ = t.p.parts.remove(n)? } catch { _ => return }
+    if t.edit.open { t.edit = Editing {}; t.feedback.part = 0 }
+    t.edit.request = REMOVE_PART
+}
+
+/// Arrow keys. Presses that follow each other within a second are one step of undo.
+fn Player.nudge(mut t:Player,k:auto.look.Look,id:u32) {
+    let i = t.edit.part
+    let .Some(j) = t.edit.selected else { return }
+    if t.edit.drag || (t.edit.request!=0 && t.edit.request!=MOVE) { return }
+    let n = t.p.parts[i].notes[j].clone()
+    if t.edit.request==0 {
+        t.edit.original = n.clone()
+        t.edit.follows = t.edit.nudged!=0 && k.now-t.edit.nudged<1000000000
+    }
+    match id {
+        LEFT | RIGHT => n[0] = studio.next_line(n[0],id==RIGHT,t.edit.step)
+        HIGHER => n[1] = (n[1]+1.0).min(127.0)
+        LOWER => n[1] = (n[1]-1.0).max(0.0)
+        STRONGER => n[3] = (n[3]+4.0).min(127.0)
+        SOFTER => n[3] = (n[3]-4.0).max(1.0)
+        LONGER | SHORTER => n[2] = (studio.next_line(n[0]+n[2],id==LONGER,t.edit.step)-n[0]).max(t.edit.step.max(studio.GRAIN))
+        _ => ()
+    }
+    if n==t.p.parts[i].notes[j] { return }
+    t.edit.nudged = k.now
+    t.edit.length = n[2]; t.edit.velocity = n[3].to_u64()
+    t.p.parts[i].notes[j] = n.clone()
+    let was = t.edit.original
+    t.edit.change = .Some(studio.NoteEdit { part:i,index:j,pitch:.Some(n[1].to_u64()),velocity:.Some(n[3].to_u64()),shift:n[0]-was[0],length:.Some(n[2]) })
+    t.edit.request = MOVE
+    // Follow it out of sight, as the eye does.
+    let key = n[1].to_i64()
+    if key>t.edit.top-1 { t.edit.top = std.num.min(127i64,key+4) }
+    if key<t.edit.top-29 { t.edit.top = key+25 }
+    let away = (n[0]-beat(t.p,t.time.now))*t.zoom
+    if !t.time.playing && (away>5.5 || away< -5.0) { t.time.go(studio.seconds(t.p,n[0])) }
+}
+
+fn Player.sound_rows(t:Player,k:auto.look.Look,which:u32,id:u32,first_group:u32,now:str) -> Vec<auto.look.Item> {
+    let items:Vec<auto.look.Item> = []
+    let size = 12u64; let top = which<first_group
+    let words = k.menu_words()
+    if top { items.push(auto.look.finds("Find an instrument")) }
+    if top && words.trim()!="" {
+        for i in 0..t.sounds.len() {
+            if auto.look.says(pretty(t.sounds[i]),words) { items.push(auto.look.Item { id,n:.Some(i),name:pretty(t.sounds[i]),on:t.sounds[i]==now }) }
+        }
+        return items
+    }
+    if top && t.sounds.len()>size {
+        for j in 0..(t.sounds.len()+size-1)/size {
+            let start = pretty(t.sounds[j*size]); let end = pretty(t.sounds[std.num.min((j+1)*size,t.sounds.len())-1])
+            items.push(auto.look.Item { sub:first_group+j.to_u32(),name:"$start – $end" })
+        }
+        return items
+    }
+    let first = if top { 0u64 } else { (which-first_group).to_u64()*size }
+    for i in first..std.num.min(first+size,t.sounds.len()) {
+        items.push(auto.look.Item { id,n:.Some(i),name:pretty(t.sounds[i]),on:t.sounds[i]==now })
+    }
+    items
+}
+fn Player.tools_menu(t:Player,k:auto.look.Look,which:u32) -> Option<Vec<auto.look.Item>> {
+    if which>=PART_MENU && which<PART_MENU+900 {
+        let n = (which-PART_MENU).to_u64()
+        return .Some([auto.look.Item { id:PART,n:.Some(n),name:"Edit notes" },auto.look.Item { id:RENAME,n:.Some(n),name:"Rename…" },auto.look.line(),
+            auto.look.Item { id:REMOVE_PART,n:.Some(n),name:"Remove part",off:t.p.parts.len()<2 }])
+    }
+    if which==ADD_MENU || (which>=ADD_GROUP && which<PART_MENU) { return .Some(t.sound_rows(k,which,ADD_PART,ADD_GROUP,"")) }
+    if which==SNAP_MENU {
+        let items:Vec<auto.look.Item> = []
+        for i in 0..8u64 {
+            if i==4 || i==7 { items.push(auto.look.line()) }
+            items.push(auto.look.Item { id:SNAP,n:.Some(i),name:if i>3 && i<7 { "Triplets · ${STEP_NAMES[i]}" } else { STEP_NAMES[i].clone() },on:t.edit.step==STEPS[i] })
+        }
+        return .Some(items)
+    }
+    if which==TOOLS {
+        return .Some([menu_item(k,LEFT),menu_item(k,RIGHT),menu_item(k,HIGHER),menu_item(k,LOWER),auto.look.line(),
+            menu_item(k,LONGER),menu_item(k,SHORTER),menu_item(k,STRONGER),menu_item(k,SOFTER),auto.look.line(),
+            menu_item(k,RENAME),menu_item(k,REMOVE_PART)])
+    }
+    if which==TAKE_MENU {
+        return .Some([auto.look.Item { id:TAKE_AUDIO,name:"WAV…" },auto.look.Item { id:TAKE_MIDI,name:"MIDI…" },
+            auto.look.Item { id:TAKE_HD,name:"Video · 1080p…",off:t.film.folder!="" },auto.look.Item { id:TAKE_UHD,name:"Video · 4K…",off:t.film.folder!="" }])
+    }
+    .None
+}
+fn Player.tools_commands(t:Player) -> Vec<auto.look.Command> {
+    let list:Vec<auto.look.Command> = [
+     auto.look.Command { id:SHAPE,group:"Edit",name:"Title, tempo and length…",aliases:"bpm speed bars rename" },
+     auto.look.Command { id:BARS,group:"View",name:"Only some bars…",aliases:"loop export range section" },
+     auto.look.Command { id:ALL_BARS,group:"View",name:"Play all bars",off:t.stretch is .None },
+     auto.look.Command { id:ADD_PART,group:"Edit",name:"Add part…",aliases:"instrument track" },
+     auto.look.Command { id:RENAME,group:"Edit",name:"Rename part…",off:!t.edit.open,first:"Open the notes of a part first." },
+     auto.look.Command { id:REMOVE_PART,group:"Edit",name:"Remove part",off:!t.edit.open || t.p.parts.len()<2,first:"Open the notes of a part first." }]
+    if !t.edit.open { return list }
+    let none = t.edit.selected is .None; let pick = "Pick a note first."
+    list.append_move([
+     auto.look.Command { id:LEFT,group:"Edit",name:"Move note earlier",key:"←",off:none,first:pick.clone(),local:true },
+     auto.look.Command { id:RIGHT,group:"Edit",name:"Move note later",key:"→",off:none,first:pick.clone(),local:true },
+     auto.look.Command { id:HIGHER,group:"Edit",name:"Move note up",key:"↑",off:none,first:pick.clone(),local:true },
+     auto.look.Command { id:LOWER,group:"Edit",name:"Move note down",key:"↓",off:none,first:pick.clone(),local:true },
+     auto.look.Command { id:LONGER,group:"Edit",name:"Longer note",key:"Shift →",off:none,first:pick.clone(),local:true },
+     auto.look.Command { id:SHORTER,group:"Edit",name:"Shorter note",key:"Shift ←",off:none,first:pick.clone(),local:true },
+     auto.look.Command { id:STRONGER,group:"Edit",name:"Stronger note",key:"Shift ↑",off:none,first:pick.clone(),local:true },
+     auto.look.Command { id:SOFTER,group:"Edit",name:"Softer note",key:"Shift ↓",off:none,first:pick.clone(),local:true }])
+    list
+}

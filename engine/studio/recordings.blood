@@ -1,0 +1,37 @@
+namespace studio
+
+fn compressed(data: [u8], path: str) -> Recording needs { Mpeg, auto.formats.Reader } fails { Problem } {
+    let mp3 = path.ends_with(".mp3")
+    let codec = if mp3 { auto.formats.Audio.Mp3 } else { auto.formats.Audio.Vorbis }
+    let info = try { auto.formats.probe(codec,data)? } catch { _ => fail Problem { message:"Invalid audio $path." } }
+    if info.frames>48000*180 || info.channels>2 { fail Problem { message:"Unsupported recording $path." } }
+    let pcm = Vec.filled((info.frames+4096)*2,0.0f32)
+    let meta = [0u64;3]
+    let ok = if mp3 { Mpeg.decode(data,mut pcm,mut meta) } else { Mpeg.vorbis(data,mut pcm,mut meta) }
+    if ok<0 { fail Problem { message:"Run tools/decoder to build the audio libraries beside the executable." } }
+    if ok==0 || meta[2]<4 { fail Problem { message:"Cannot decode $path." } }
+    if meta[1]==1 {
+        for j in 0..meta[2] {
+            let i = meta[2]-1-j
+            pcm[i*2+1] = pcm[i]
+            pcm[i*2] = pcm[i]
+        }
+    }
+    pcm.truncate(2*meta[2])
+    Recording { pcm:move pcm,rate:meta[0],mono:meta[1]==1 }
+}
+
+fn pack(name: str, packs: [Pack]) -> Bank needs { std.sys.Env } fails { Problem } {
+    for row in packs {
+        if row.name==name { return Bank { name:name.clone(),packs:["${sample_home()}/samples/${row.file}"],regions:[] } }
+    }
+    fail Problem { message:"Missing pack $name in packs.json." }
+}
+
+fn linear(x: f64, keys: [f64], values: [f64]) -> f64 {
+    if x<=keys[0] { return values[0] }
+    for i in 1..keys.len() {
+        if x<keys[i] { return values[i-1]+(values[i]-values[i-1])/(keys[i]-keys[i-1])*(x-keys[i-1]) }
+    }
+    values[values.len()-1]
+}

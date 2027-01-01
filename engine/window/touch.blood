@@ -1,0 +1,148 @@
+namespace window
+
+const CONTEXT:u32=81; const PIN:u32=82; const ONLY:u32=83; const NOTES:u32=84; const FROM_HERE:u32=85
+const EARLIER:u32=86; const LATER:u32=87
+struct Pointer {
+    inside:bool=false, px:f32=0.0, py:f32=0.0, hover:u64=0, down:u64=0, dirty:bool=false, held:bool=false, drag:bool=false
+    x:f32=0.0,y:f32=0.0,anchor:f64=0.0,at:f64=0.0, picked:u64=0
+    parts:Vec<u64>=[]
+}
+fn spine(e:Thread,b:f64) -> f64 {
+    let u = ((b-e.start)/e.length).clamp(0.0,1.0); let v = 1.0-u
+    let c = e.curve
+    v*v*v*c[0]+3.0*v*v*u*c[1]+3.0*v*u*u*c[2]+u*u*u*c[3]
+}
+fn Player.hit(t:Player,k:auto.look.Look,b:f64,y:f32) -> u64 {
+    let hit = 0u64; let best = 18.0f64
+    for i in 0..t.threads.len() {
+        let e = t.threads[i]
+        let dx = (e.start-b).max(b-e.start-e.length).max(0.0)*k.w.to_f64()*t.zoom/12.0
+        if dx>14.0 { continue }
+        let dy = std.f64.abs(spine(e,b)*height(k).to_f64()-y.to_f64())
+        // Two consecutive curves meet at the next note’s bright attack.
+        let onset = std.f64.abs(e.start-b)*k.w.to_f64()*t.zoom/12.0
+        let distance = dy+dx*1.4-(7.0-onset).max(0.0)-if i+1==t.pointer.hover && dy<16.0 { 2.0 } else { 0.0 }
+        if distance<best { best = distance; hit = i+1 }
+    }
+    hit
+}
+fn Player.follow_pointer(mut t:Player,k:auto.look.Look) {
+    if !t.pointer.inside || t.pointer.held || t.feedback.open || t.edit.open { return }
+    let b = beat(t.p,t.time.now)+(t.pointer.px/k.w-0.5).to_f64()*12.0/t.zoom
+    t.pointer.hover = t.hit(k,b,t.pointer.py)
+}
+fn Player.near(mut t:Player,mut k:auto.look.Look,q:auto.look.Touch) {
+    let center = beat(t.p,t.time.now)
+    let b = center+(q.x/k.w-0.5).to_f64()*12.0/t.zoom
+    let hit = t.hit(k,b,q.y)
+    t.pointer.px = q.x; t.pointer.py = q.y; t.pointer.inside = q.hand!=.Leave
+    if q.hand==.Leave { hit = 0 }
+    if t.pointer.hover!=hit { t.pointer.hover = hit; t.pointer.dirty = true }
+    if q.hand==.Wheel {
+        let d = if q.side!=0.0 { q.side } else { q.wheel }
+        t.time.go(studio.seconds(t.p,(center+d.to_f64()*0.025/t.zoom).max(0.0)))
+        return
+    }
+    if q.hand==.Down {
+        t.pointer = Pointer { inside:true,px:q.x,py:q.y,hover:hit,down:hit,held:!q.right,x:q.x,y:q.y,anchor:center,at:b,picked:hit,dirty:true }
+        if q.right && hit>0 { k.open_at(CONTEXT,q.x+q.left,q.y+q.top); return }
+        if hit>0 { t.pointer.parts.push(t.threads[hit-1].part+1) }
+    }
+    if !t.pointer.held { return }
+    let dx = q.x-t.pointer.x; let dy = q.y-t.pointer.y
+    if q.hand==.Drag && dx*dx+dy*dy>25.0 { t.pointer.drag = true }
+    if t.pointer.drag && t.pointer.down==0 && !q.shift {
+        t.time.go(studio.seconds(t.p,(t.pointer.anchor-(dx/k.w).to_f64()*12.0/t.zoom).max(0.0)))
+    } else if t.pointer.drag {
+        if hit>0 && !t.pointer.parts.contains(t.threads[hit-1].part+1) { t.pointer.parts.push(t.threads[hit-1].part+1) }
+        t.feedback.scope = 1
+        t.feedback.start = display_time(studio.seconds(t.p,b.min(t.pointer.at).max(0.0)))
+        t.feedback.end = display_time(studio.seconds(t.p,b.max(t.pointer.at)).min(t.time.long))
+    }
+    if q.hand!=.Up { return }
+    t.pointer.held = false
+    if t.pointer.drag {
+        if t.pointer.down>0 || q.shift {
+            let start = t.feedback.start.clone(); let end = t.feedback.end.clone()
+            t.begin(mut k)
+            t.feedback.start = start; t.feedback.end = end; t.feedback.scope = 1
+            t.feedback.targets = []; t.feedback.parts = if q.shift { [] } else { t.pointer.parts.clone() }
+            t.feedback.part = if t.feedback.parts.len()==1 { t.feedback.parts[0] } else { 0 }
+        }
+        t.pointer.drag = false
+    } else if t.pointer.down>0 { t.pin(mut k,t.pointer.down) }
+    else if !t.feedback.open { t.time.go(studio.seconds(t.p,b.max(0.0))) }
+}
+fn display_time(x:f64) -> str { std.text.fmt_f64_fixed_ties_even(x,5) }
+fn Player.pin(mut t:Player,mut k:auto.look.Look,index:u64) {
+    if index==0 || index>t.threads.len() { return }
+    let e = t.threads[index-1]
+    let focus = studio.Focus { part:e.part+1,beat:e.start,key:e.key.to_u64() }
+    if t.feedback.open && !t.feedback.draft.is_empty() && !t.feedback.targets.is_empty() {
+        if !t.feedback.targets.contains(focus) { t.feedback.targets.push(focus) }
+        if t.feedback.part!=e.part+1 { t.feedback.part = 0 }
+    } else {
+        if !t.feedback.open { t.begin(mut k) }
+        t.feedback.parts = []
+        t.feedback.targets = [focus]; t.feedback.part = e.part+1; t.feedback.scope = 0
+        t.feedback.start = display_time(studio.seconds(t.p,e.start+e.length.min(0.1)*0.5))
+        t.feedback.end = display_time(studio.seconds(t.p,e.start+e.length))
+    }
+    t.place_remark(k)
+    focus_paper(mut k)
+    t.pointer.dirty = true
+}
+fn Player.step_note(mut t:Player,mut k:auto.look.Look,right:bool) {
+    let here = if t.feedback.targets.is_empty() { beat(t.p,std.num.parse_f64(t.feedback.start) ?? t.time.now) } else { t.feedback.targets[0].beat }
+    let pick = 0u64; let best = 1.0e10f64
+    for i in 0..t.threads.len() {
+        let e = t.threads[i]
+        let d = if right { e.start-here } else { here-e.start }
+        if d>0.00001 && d<best { best = d; pick = i+1 }
+    }
+    if pick==0 { return }
+    // Go there when it's outside the window.
+    let e = t.threads[pick-1]; let x = (e.start-beat(t.p,t.time.now))*k.w.to_f64()*t.zoom/12.0
+    if std.f64.abs(x)>k.w.to_f64()*0.5-10.0 { t.time.go(studio.seconds(t.p,e.start)); x = 0.0 }
+    t.pointer.x = k.w*0.5+x.to_f32(); t.pointer.y = height(k)*0.5; t.pin(mut k,pick)
+}
+fn Player.hover_label(t:Player,mut v:ui.View<auto.look.Do>,k:auto.look.Look) {
+    let h = t.pointer.hover
+    if h==0 || h>t.threads.len() || t.feedback.open { return }
+    let e = t.threads[h-1]; let name = t.part_name(e.part+1)
+    let bar = studio.bar_at(t.p,e.start)
+    let text = "$name  ·  ${studio.pitch_name(e.key.to_u64())}  ·  bar $bar"
+    let style = auto.look.type.STRONG
+    let line = auto.look.cut(mut v,text,style,k.w-56.0)
+    let width = v.measure_text(line,auto.look.font(style))+18.0
+    let x = if t.pointer.px+width+22.0<k.w { t.pointer.px+14.0 } else { (t.pointer.px-width-14.0).max(6.0) }
+    let y = if t.pointer.py>42.0 { t.pointer.py-36.0 } else { t.pointer.py+16.0 }
+    auto.look.at(mut v,"under-pointer",x,y) { mut v =>
+        auto.look.floats(mut v,"tip",.Fixed(width),.Hug,auto.look.corner.FLOAT,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT) { mut v =>
+            v.row("in",ui.Box { pad:ui.Insets.xy(8.0,5.0) }) { mut v =>
+                auto.look.words(mut v,"note",line,style,auto.look.color.mark())
+            }
+        }
+    }
+}
+
+fn Player.pins(t:Player,mut v:ui.View<auto.look.Do>,k:auto.look.Look,targets:[studio.Focus],number:u64) {
+    let b = beat(t.p,t.time.now)
+    for j in 0..targets.len() {
+        let target = targets[j]
+        let x = k.w*0.5+((target.beat-b)*k.w.to_f64()*t.zoom/12.0).to_f32()
+        if x<10.0 || x>k.w-10.0 { continue }
+        let y = height(k)*pitch(target.key.to_f64()).to_f32()
+        if y<20.0 || y>height(k) { continue }
+        let text = if targets.len()>1 { "${j+1}" } else { "$number" }
+        if j==0 && number<=t.feedback.saved.remarks.len() && t.feedback.saved.remarks[number-1].decision=="working" {
+            label(mut v,"Working…",x+14.0,y-37.0,13.0,0xffda18,true)
+        }
+        rect(mut v,x-1.0,y-23.0,2.0,23.0,0xffda18)
+        auto.look.at(mut v,"pin$number-$j",x-10.0,y-39.0) { mut v =>
+            auto.look.press(mut v,k,"marker",ui.Box { w:.Fixed(20.0),h:.Fixed(20.0),justify:.Center,align:.Center },auto.look.Face { ground:.Some(auto.look.color.mark()),radii:auto.look.round(10.0) },auto.look.Does { what:.Nth { id:REMARKS,n:number-1 },off:number>t.feedback.saved.remarks.len() }) { mut v =>
+                auto.look.words(mut v,"n",text,auto.look.type.STRONG,auto.look.color.on_answer())
+            }
+        }
+    }
+}

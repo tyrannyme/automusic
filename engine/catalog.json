@@ -1,0 +1,2485 @@
+{
+ "instruments": [
+  {
+   "name": "piano",
+   "family": "keys",
+   "about": "Concert grand. Wide dynamic range, rings with the pedal.",
+   "program": 0,
+   "packs": [
+    "piano"
+   ],
+   "options": [
+    "left_hand"
+   ],
+   "bounds": [
+    21,
+    108
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "felt-piano",
+   "family": "keys",
+   "about": "The same grand with felt between hammer and string. Close, dark and quiet.",
+   "program": 0,
+   "packs": [
+    "piano"
+   ],
+   "options": [
+    "left_hand"
+   ],
+   "bounds": [
+    21,
+    108
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "harpsichord",
+   "family": "keys",
+   "about": "French harpsichord in stereo, with damper releases.",
+   "program": 6,
+   "packs": [
+    "harpsichord"
+   ],
+   "options": [
+    "left_hand"
+   ],
+   "bounds": [
+    24,
+    84
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "acoustic-guitar",
+   "family": "guitars",
+   "about": "Fingerpicked steel strings. A step up straight after a note is hammered on.",
+   "program": 25,
+   "packs": [
+    "acoustic-guitar"
+   ],
+   "options": [],
+   "bounds": [
+    38,
+    74
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "electric-bass",
+   "family": "guitars",
+   "about": "Fingered electric bass, round and even.",
+   "program": 33,
+   "packs": [
+    "electric-bass"
+   ],
+   "options": [],
+   "bounds": [
+    28,
+    60
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "picked-bass",
+   "family": "guitars",
+   "about": "The same bass played with a pick, with more bite.",
+   "program": 34,
+   "packs": [
+    "electric-bass"
+   ],
+   "options": [
+    "amp_gain"
+   ],
+   "bounds": [
+    26,
+    63
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "muted-guitar",
+   "family": "guitars",
+   "about": "Clean electric guitar for short funk chords, with an eighth-note echo.",
+   "program": 28,
+   "packs": [
+    "electric-guitar"
+   ],
+   "options": [],
+   "bounds": [
+    40,
+    84
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "rhythm-guitar",
+   "family": "guitars",
+   "about": "Distorted electric guitar for riffs and power chords. Palm-muted below velocity 80.",
+   "program": 30,
+   "packs": [
+    "electric-guitar"
+   ],
+   "options": [
+    "take",
+    "cabinet",
+    "amp_gain"
+   ],
+   "bounds": [
+    38,
+    84
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "lead-guitar",
+   "family": "guitars",
+   "about": "Singing overdriven guitar with delay. One note at a time, slides between close notes.",
+   "program": 29,
+   "packs": [
+    "electric-guitar"
+   ],
+   "options": [
+    "take"
+   ],
+   "bounds": [
+    45,
+    91
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "solo-violin",
+   "family": "strings",
+   "about": "One violin with vibrato, a new bow on every note.",
+   "program": 110,
+   "packs": [
+    "solo-violin"
+   ],
+   "options": [],
+   "bounds": [
+    55,
+    93
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "solo-violin-legato",
+   "family": "strings",
+   "about": "The same violin joining notes under one bow. For long singing lines, one note at a time.",
+   "program": 40,
+   "packs": [
+    "solo-violin"
+   ],
+   "options": [
+    "take"
+   ],
+   "bounds": [
+    55,
+    93
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": true,
+   "takes": 2
+  },
+  {
+   "name": "solo-viola",
+   "family": "strings",
+   "about": "One viola with vibrato. Notes less than a tenth of a second apart are slurred.",
+   "program": 41,
+   "packs": [
+    "solo-viola"
+   ],
+   "options": [],
+   "bounds": [
+    48,
+    77
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "violins",
+   "family": "strings",
+   "about": "Violin section, bowed with vibrato.",
+   "program": 40,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    55,
+    86
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "violas",
+   "family": "strings",
+   "about": "Viola section, bowed with vibrato.",
+   "program": 41,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    48,
+    83
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "cellos",
+   "family": "strings",
+   "about": "Cello section, bowed with vibrato.",
+   "program": 42,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    36,
+    71
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "double-basses",
+   "family": "strings",
+   "about": "Bowed double bass.",
+   "program": 43,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    28,
+    59
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "violins-pizz",
+   "family": "strings",
+   "about": "Violin section, plucked.",
+   "program": 45,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    55,
+    86
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "cellos-pizz",
+   "family": "strings",
+   "about": "Cello section, plucked.",
+   "program": 45,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    36,
+    77
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "harp",
+   "family": "strings",
+   "about": "Concert harp. Every note rings out.",
+   "program": 46,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    28,
+    101
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "flute",
+   "family": "winds",
+   "about": "Flute without vibrato.",
+   "program": 73,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    60,
+    93
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "oboe",
+   "family": "winds",
+   "about": "Oboe.",
+   "program": 68,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    58,
+    89
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "clarinet",
+   "family": "winds",
+   "about": "Clarinet.",
+   "program": 71,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    50,
+    89
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "bassoon",
+   "family": "winds",
+   "about": "Bassoon.",
+   "program": 70,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    34,
+    75
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "french-horn",
+   "family": "brass",
+   "about": "French horn.",
+   "program": 60,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    33,
+    77
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "trumpet",
+   "family": "brass",
+   "about": "Trumpet.",
+   "program": 56,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    53,
+    84
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "trombone",
+   "family": "brass",
+   "about": "Tenor trombone.",
+   "program": 57,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    34,
+    65
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "tuba",
+   "family": "brass",
+   "about": "Tuba.",
+   "program": 58,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    29,
+    62
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "glockenspiel",
+   "family": "mallets",
+   "about": "Glockenspiel. Small, high, bright.",
+   "program": 9,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    79,
+    108
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "marimba",
+   "family": "mallets",
+   "about": "Marimba.",
+   "program": 12,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    41,
+    96
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "timpani",
+   "family": "percussion",
+   "about": "Timpani, single strokes.",
+   "program": 47,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    41,
+    55
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "timpani-roll",
+   "family": "percussion",
+   "about": "Timpani roll, as long as the note.",
+   "program": 47,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [
+    42,
+    52
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "cymbal",
+   "family": "percussion",
+   "about": "Crash cymbal at any pitch.",
+   "program": 49,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "bass-drum",
+   "family": "percussion",
+   "about": "Concert bass drum at any pitch.",
+   "program": 36,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "snare-roll",
+   "family": "percussion",
+   "about": "Snare roll at any pitch, as long as the note.",
+   "program": 38,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "snare",
+   "family": "percussion",
+   "about": "Orchestral snare at any pitch.",
+   "program": 38,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "triangle",
+   "family": "percussion",
+   "about": "Triangle at any pitch.",
+   "program": 81,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "woodblock",
+   "family": "percussion",
+   "about": "Woodblock at any pitch.",
+   "program": 76,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "orchestra-kit",
+   "family": "percussion",
+   "about": "Bass drum, snare and cymbal on one part.",
+   "program": 0,
+   "packs": [
+    "orchestra"
+   ],
+   "options": [],
+   "bounds": [],
+   "hits": {
+    "36": "bass drum",
+    "38": "snare",
+    "49": "crash cymbal"
+   },
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-violins",
+   "family": "strings",
+   "about": "Violin section, bowed with vibrato.",
+   "program": 40,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    55,
+    88
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-violins-tremolo",
+   "family": "strings",
+   "about": "Violin section, tremolo.",
+   "program": 44,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    55,
+    88
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-violins-spiccato",
+   "family": "strings",
+   "about": "Violin section, short bounced bows.",
+   "program": 48,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    55,
+    88
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-violins-pizz",
+   "family": "strings",
+   "about": "Violin section, plucked.",
+   "program": 45,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    55,
+    88
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-violas",
+   "family": "strings",
+   "about": "Viola section, bowed with vibrato.",
+   "program": 41,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    48,
+    88
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-violas-tremolo",
+   "family": "strings",
+   "about": "Viola section, tremolo.",
+   "program": 44,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    48,
+    88
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-violas-spiccato",
+   "family": "strings",
+   "about": "Viola section, short bounced bows.",
+   "program": 48,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    48,
+    88
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-violas-pizz",
+   "family": "strings",
+   "about": "Viola section, plucked.",
+   "program": 45,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    48,
+    88
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cellos",
+   "family": "strings",
+   "about": "Cello section, bowed with vibrato.",
+   "program": 42,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    36,
+    79
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cellos-tremolo",
+   "family": "strings",
+   "about": "Cello section, tremolo.",
+   "program": 44,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    36,
+    79
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cellos-spiccato",
+   "family": "strings",
+   "about": "Cello section, short bounced bows.",
+   "program": 48,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    36,
+    79
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cellos-pizz",
+   "family": "strings",
+   "about": "Cello section, plucked.",
+   "program": 45,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    36,
+    79
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-double-bass",
+   "family": "strings",
+   "about": "Double bass, bowed without vibrato.",
+   "program": 43,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    28,
+    61
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-double-bass-vibrato",
+   "family": "strings",
+   "about": "Double bass, bowed with vibrato.",
+   "program": 43,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    30,
+    61
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-double-bass-tremolo",
+   "family": "strings",
+   "about": "Double bass, tremolo.",
+   "program": 44,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    28,
+    61
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-double-bass-spiccato",
+   "family": "strings",
+   "about": "Double bass, short bounced bows.",
+   "program": 43,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    28,
+    61
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-double-bass-pizz",
+   "family": "strings",
+   "about": "Double bass, plucked.",
+   "program": 45,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    28,
+    61
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-harp",
+   "family": "strings",
+   "about": "Concert harp. Every note rings out.",
+   "program": 46,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    28,
+    103
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-flute",
+   "family": "winds",
+   "about": "Flute without vibrato.",
+   "program": 73,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    59,
+    98
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-flute-vibrato",
+   "family": "winds",
+   "about": "Flute with vibrato.",
+   "program": 73,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    59,
+    98
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-flute-expressive",
+   "family": "winds",
+   "about": "Flute, each note swelling into vibrato. For long notes.",
+   "program": 73,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    59,
+    98
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-flute-staccato",
+   "family": "winds",
+   "about": "Flute, short tongued notes.",
+   "program": 73,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    68,
+    98
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-oboe",
+   "family": "winds",
+   "about": "Oboe without vibrato.",
+   "program": 68,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    57,
+    91
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-oboe-vibrato",
+   "family": "winds",
+   "about": "Oboe with vibrato.",
+   "program": 68,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    57,
+    91
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-oboe-staccato",
+   "family": "winds",
+   "about": "Oboe, short tongued notes.",
+   "program": 68,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    57,
+    91
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-clarinet",
+   "family": "winds",
+   "about": "Clarinet.",
+   "program": 71,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    49,
+    91
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-clarinet-staccato",
+   "family": "winds",
+   "about": "Clarinet, short tongued notes.",
+   "program": 71,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    49,
+    91
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-bassoon",
+   "family": "winds",
+   "about": "Bassoon without vibrato.",
+   "program": 70,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    33,
+    77
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-bassoon-vibrato",
+   "family": "winds",
+   "about": "Bassoon with vibrato.",
+   "program": 70,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    42,
+    74
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-bassoon-staccato",
+   "family": "winds",
+   "about": "Bassoon, short tongued notes.",
+   "program": 70,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    33,
+    74
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-horn",
+   "family": "brass",
+   "about": "French horn.",
+   "program": 60,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    32,
+    79
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-horn-muted",
+   "family": "brass",
+   "about": "French horn, muted.",
+   "program": 60,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    45,
+    79
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-horn-staccato",
+   "family": "brass",
+   "about": "French horn, short tongued notes.",
+   "program": 60,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    32,
+    79
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-trumpet",
+   "family": "brass",
+   "about": "Trumpet without vibrato.",
+   "program": 56,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    52,
+    86
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-trumpet-vibrato",
+   "family": "brass",
+   "about": "Trumpet with vibrato.",
+   "program": 56,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    52,
+    86
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-trumpet-staccato",
+   "family": "brass",
+   "about": "Trumpet, short tongued notes.",
+   "program": 56,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    52,
+    86
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-trumpet-straight-mute",
+   "family": "brass",
+   "about": "Trumpet with a straight mute.",
+   "program": 59,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    57,
+    83
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-trumpet-harmon-mute",
+   "family": "brass",
+   "about": "Trumpet with a Harmon mute.",
+   "program": 59,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    57,
+    83
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-trombone",
+   "family": "brass",
+   "about": "Tenor trombone.",
+   "program": 57,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    33,
+    67
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-trombone-vibrato",
+   "family": "brass",
+   "about": "Tenor trombone, each note swelling into vibrato. For long notes.",
+   "program": 57,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    40,
+    65
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-trombone-staccato",
+   "family": "brass",
+   "about": "Tenor trombone, short tongued notes.",
+   "program": 57,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    33,
+    67
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-tuba",
+   "family": "brass",
+   "about": "Tuba.",
+   "program": 58,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    28,
+    64
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-tuba-staccato",
+   "family": "brass",
+   "about": "Tuba, short tongued notes.",
+   "program": 58,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    33,
+    64
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-glockenspiel",
+   "family": "mallets",
+   "about": "Glockenspiel. Small, high, bright. Every note rings out.",
+   "program": 9,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    78,
+    110
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-marimba",
+   "family": "mallets",
+   "about": "Marimba. Every note rings out.",
+   "program": 12,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    40,
+    98
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-timpani",
+   "family": "percussion",
+   "about": "Timpani, single strokes, damped when the note ends.",
+   "program": 47,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    41,
+    56
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-timpani-roll",
+   "family": "percussion",
+   "about": "Timpani roll, as long as the note.",
+   "program": 47,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [
+    41,
+    57
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-bass-drum",
+   "family": "percussion",
+   "about": "Concert bass drum at any pitch.",
+   "program": 36,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-bass-drum-roll",
+   "family": "percussion",
+   "about": "Bass drum roll at any pitch, as long as the note.",
+   "program": 36,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-snare",
+   "family": "percussion",
+   "about": "Orchestral snare at any pitch.",
+   "program": 38,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-snare-roll",
+   "family": "percussion",
+   "about": "Snare roll at any pitch, as long as the note.",
+   "program": 38,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cymbal",
+   "family": "percussion",
+   "about": "Crash cymbals at any pitch.",
+   "program": 49,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cymbal-mallet",
+   "family": "percussion",
+   "about": "Suspended cymbal with a soft mallet, at any pitch.",
+   "program": 51,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cymbal-stick",
+   "family": "percussion",
+   "about": "Suspended cymbal with a stick, at any pitch.",
+   "program": 51,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cymbal-swell",
+   "family": "percussion",
+   "about": "Suspended cymbal swell at any pitch. Its top comes where the note ends.",
+   "program": 49,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-cymbal-roll",
+   "family": "percussion",
+   "about": "Suspended cymbal roll at any pitch, as long as the note.",
+   "program": 51,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-triangle",
+   "family": "percussion",
+   "about": "Open triangle at any pitch.",
+   "program": 81,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-triangle-muted",
+   "family": "percussion",
+   "about": "Muted triangle at any pitch.",
+   "program": 80,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-triangle-roll",
+   "family": "percussion",
+   "about": "Triangle roll at any pitch, as long as the note.",
+   "program": 81,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-woodblock",
+   "family": "percussion",
+   "about": "Woodblock at any pitch.",
+   "program": 76,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {},
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "concert-kit",
+   "family": "percussion",
+   "about": "Orchestral percussion on one part.",
+   "program": 0,
+   "packs": [
+    "concert"
+   ],
+   "options": [
+    "width"
+   ],
+   "bounds": [],
+   "hits": {
+    "36": "bass drum",
+    "38": "snare",
+    "49": "crash cymbals",
+    "51": "suspended cymbal, soft mallet",
+    "59": "suspended cymbal, stick",
+    "76": "woodblock",
+    "80": "muted triangle",
+    "81": "open triangle"
+   },
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "neural-violin",
+   "family": "strings",
+   "about": "Solo violin, singing and close. Joins notes that touch.",
+   "program": 40,
+   "packs": [
+    "neural-players"
+   ],
+   "options": [
+    "take"
+   ],
+   "bounds": [
+    55,
+    96
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 999
+  },
+  {
+   "name": "neural-cello",
+   "family": "strings",
+   "about": "Solo cello, warm. Joins notes that touch.",
+   "program": 42,
+   "packs": [
+    "neural-players"
+   ],
+   "options": [
+    "take"
+   ],
+   "bounds": [
+    36,
+    76
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 999
+  },
+  {
+   "name": "neural-flute",
+   "family": "winds",
+   "about": "Solo flute with breath and vibrato. Joins notes that touch.",
+   "program": 73,
+   "packs": [
+    "neural-players"
+   ],
+   "options": [
+    "take"
+   ],
+   "bounds": [
+    60,
+    93
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 999
+  },
+  {
+   "name": "neural-horn",
+   "family": "brass",
+   "about": "Solo horn, round and soft. Joins notes that touch.",
+   "program": 60,
+   "packs": [
+    "neural-players"
+   ],
+   "options": [
+    "take"
+   ],
+   "bounds": [
+    41,
+    77
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 999
+  },
+  {
+   "name": "vibraphone",
+   "family": "mallets",
+   "about": "Vibraphone with a slow motor.",
+   "program": 11,
+   "packs": [
+    "vibraphone"
+   ],
+   "options": [],
+   "bounds": [
+    53,
+    89
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "upright-bass",
+   "family": "strings",
+   "about": "Plucked double bass for jazz.",
+   "program": 32,
+   "packs": [
+    "upright-bass"
+   ],
+   "options": [],
+   "bounds": [
+    28,
+    59
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "jazz-kit",
+   "family": "kits",
+   "about": "Small acoustic kit with a long ride.",
+   "program": 0,
+   "packs": [
+    "jazz-kit"
+   ],
+   "options": [],
+   "bounds": [
+    36,
+    59
+   ],
+   "hits": {
+    "36": "kick",
+    "37": "cross stick",
+    "38": "snare",
+    "39": "snare buzz",
+    "40": "snare flam",
+    "42": "closed hi-hat",
+    "44": "pedal hi-hat",
+    "45": "low tom",
+    "46": "half-open hi-hat",
+    "48": "high tom",
+    "49": "crash",
+    "51": "ride",
+    "53": "ride bell",
+    "59": "flat ride"
+   },
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "pad-synth",
+   "family": "synths",
+   "about": "Soft detuned pad for held chords.",
+   "program": 89,
+   "packs": [],
+   "options": [],
+   "bounds": [
+    43,
+    84
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "lead-synth",
+   "family": "synths",
+   "about": "Bright lead that slides between close notes, with delay.",
+   "program": 81,
+   "packs": [],
+   "options": [],
+   "bounds": [
+    48,
+    90
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "bell-synth",
+   "family": "synths",
+   "about": "Short glassy pluck with delay, for arpeggios.",
+   "program": 10,
+   "packs": [],
+   "options": [],
+   "bounds": [
+    48,
+    90
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "disco-kit",
+   "family": "kits",
+   "about": "Tight dance kit with claps and noise sweeps.",
+   "program": 0,
+   "packs": [
+    "jazz-kit"
+   ],
+   "options": [],
+   "bounds": [
+    36,
+    82
+   ],
+   "hits": {
+    "36": "kick",
+    "37": "side stick",
+    "38": "snare",
+    "39": "clap",
+    "42": "closed hi-hat",
+    "44": "pedal hi-hat",
+    "45": "low tom",
+    "46": "open hi-hat",
+    "48": "high tom",
+    "49": "crash",
+    "54": "tambourine",
+    "81": "noise sweep up to the beat after",
+    "82": "noise sweep down"
+   },
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "rock-kit",
+   "family": "kits",
+   "about": "Loud, close rock kit with two crashes.",
+   "program": 0,
+   "packs": [
+    "rock-kit"
+   ],
+   "options": [],
+   "bounds": [
+    36,
+    59
+   ],
+   "hits": {
+    "36": "kick",
+    "37": "side stick",
+    "38": "snare",
+    "40": "snare rim shot",
+    "41": "floor tom",
+    "42": "closed hi-hat",
+    "43": "floor tom, higher",
+    "44": "pedal hi-hat",
+    "45": "low tom",
+    "46": "half-open hi-hat",
+    "47": "mid tom",
+    "48": "high-mid tom",
+    "49": "crash, left",
+    "50": "high tom",
+    "51": "ride",
+    "52": "china, right",
+    "53": "ride bell",
+    "55": "splash",
+    "57": "crash, right",
+    "59": "ride edge"
+   },
+   "drum": true,
+   "monophonic": false,
+   "takes": 2
+  },
+  {
+   "name": "tide-glass",
+   "family": "physical",
+   "about": "Pluck a string inside a glass shell that changes pitch as it rings.",
+   "program": 10,
+   "packs": [],
+   "options": [],
+   "bounds": [
+    36,
+    84
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 1
+  },
+  {
+   "name": "lung-flute",
+   "family": "physical",
+   "about": "A breathy pipe with two chambers that swell and contract around a steady note.",
+   "program": 73,
+   "packs": [],
+   "options": [],
+   "bounds": [
+    43,
+    81
+   ],
+   "hits": {},
+   "drum": false,
+   "monophonic": false,
+   "takes": 1
+  }
+ ],
+ "programs": [
+  {
+   "n": 0,
+   "instrument": "piano"
+  },
+  {
+   "n": 6,
+   "instrument": "harpsichord"
+  },
+  {
+   "n": 7,
+   "instrument": "piano"
+  },
+  {
+   "n": 8,
+   "instrument": "glockenspiel"
+  },
+  {
+   "n": 10,
+   "instrument": "bell-synth"
+  },
+  {
+   "n": 11,
+   "instrument": "vibraphone"
+  },
+  {
+   "n": 12,
+   "instrument": "marimba"
+  },
+  {
+   "n": 14,
+   "instrument": "glockenspiel"
+  },
+  {
+   "n": 15,
+   "instrument": "harp"
+  },
+  {
+   "n": 16,
+   "instrument": "pad-synth"
+  },
+  {
+   "n": 24,
+   "instrument": "acoustic-guitar"
+  },
+  {
+   "n": 26,
+   "instrument": "muted-guitar"
+  },
+  {
+   "n": 29,
+   "instrument": "lead-guitar"
+  },
+  {
+   "n": 30,
+   "instrument": "rhythm-guitar"
+  },
+  {
+   "n": 31,
+   "instrument": "muted-guitar"
+  },
+  {
+   "n": 32,
+   "instrument": "upright-bass"
+  },
+  {
+   "n": 33,
+   "instrument": "electric-bass"
+  },
+  {
+   "n": 34,
+   "instrument": "picked-bass"
+  },
+  {
+   "n": 35,
+   "instrument": "electric-bass"
+  },
+  {
+   "n": 40,
+   "instrument": "violins"
+  },
+  {
+   "n": 41,
+   "instrument": "violas"
+  },
+  {
+   "n": 42,
+   "instrument": "cellos"
+  },
+  {
+   "n": 43,
+   "instrument": "double-basses"
+  },
+  {
+   "n": 44,
+   "instrument": "violins"
+  },
+  {
+   "n": 45,
+   "instrument": "violins-pizz"
+  },
+  {
+   "n": 46,
+   "instrument": "harp"
+  },
+  {
+   "n": 47,
+   "instrument": "timpani"
+  },
+  {
+   "n": 48,
+   "instrument": "violins"
+  },
+  {
+   "n": 56,
+   "instrument": "trumpet"
+  },
+  {
+   "n": 57,
+   "instrument": "trombone"
+  },
+  {
+   "n": 58,
+   "instrument": "tuba"
+  },
+  {
+   "n": 59,
+   "instrument": "trumpet"
+  },
+  {
+   "n": 60,
+   "instrument": "french-horn"
+  },
+  {
+   "n": 61,
+   "instrument": "trumpet"
+  },
+  {
+   "n": 64,
+   "instrument": "clarinet"
+  },
+  {
+   "n": 68,
+   "instrument": "oboe"
+  },
+  {
+   "n": 70,
+   "instrument": "bassoon"
+  },
+  {
+   "n": 71,
+   "instrument": "clarinet"
+  },
+  {
+   "n": 72,
+   "instrument": "flute"
+  },
+  {
+   "n": 80,
+   "instrument": "lead-synth"
+  },
+  {
+   "n": 88,
+   "instrument": "pad-synth"
+  },
+  {
+   "n": 104,
+   "instrument": "acoustic-guitar"
+  },
+  {
+   "n": 108,
+   "instrument": "marimba"
+  },
+  {
+   "n": 109,
+   "instrument": "oboe"
+  },
+  {
+   "n": 110,
+   "instrument": "solo-violin"
+  },
+  {
+   "n": 111,
+   "instrument": "oboe"
+  },
+  {
+   "n": 112,
+   "instrument": "glockenspiel"
+  },
+  {
+   "n": 113,
+   "instrument": "marimba"
+  },
+  {
+   "n": 120,
+   "instrument": "pad-synth"
+  }
+ ],
+ "words": [
+  {
+   "word": "acoustic guitar",
+   "instrument": "acoustic-guitar"
+  },
+  {
+   "word": "guitar",
+   "instrument": "muted-guitar"
+  },
+  {
+   "word": "felt",
+   "instrument": "felt-piano"
+  },
+  {
+   "word": "harpsichord",
+   "instrument": "harpsichord"
+  },
+  {
+   "word": "solo viola",
+   "instrument": "solo-viola"
+  },
+  {
+   "word": "solo violin",
+   "instrument": "solo-violin"
+  },
+  {
+   "word": "piano",
+   "instrument": "piano"
+  },
+  {
+   "word": "grand",
+   "instrument": "piano"
+  },
+  {
+   "word": "upright",
+   "instrument": "upright-bass"
+  },
+  {
+   "word": "cello",
+   "instrument": "cellos"
+  },
+  {
+   "word": "violin",
+   "instrument": "violins"
+  },
+  {
+   "word": "viola",
+   "instrument": "violas"
+  },
+  {
+   "word": "bassoon",
+   "instrument": "bassoon"
+  },
+  {
+   "word": "bass",
+   "instrument": "double-basses"
+  },
+  {
+   "word": "horn",
+   "instrument": "french-horn"
+  },
+  {
+   "word": "harp",
+   "instrument": "harp"
+  },
+  {
+   "word": "glock",
+   "instrument": "glockenspiel"
+  },
+  {
+   "word": "flute",
+   "instrument": "flute"
+  },
+  {
+   "word": "oboe",
+   "instrument": "oboe"
+  },
+  {
+   "word": "clarinet",
+   "instrument": "clarinet"
+  },
+  {
+   "word": "trumpet",
+   "instrument": "trumpet"
+  },
+  {
+   "word": "trombone",
+   "instrument": "trombone"
+  },
+  {
+   "word": "tuba",
+   "instrument": "tuba"
+  },
+  {
+   "word": "vibra",
+   "instrument": "vibraphone"
+  },
+  {
+   "word": "marimba",
+   "instrument": "marimba"
+  },
+  {
+   "word": "timpani",
+   "instrument": "timpani"
+  }
+ ],
+ "licences": {
+  "Apache-2.0": "Apache 2.0, https://www.apache.org/licenses/LICENSE-2.0",
+  "CC0-1.0": "CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/",
+  "GPL-3.0": "GPL 3.0, https://www.gnu.org/licenses/gpl-3.0.html",
+  "LicenseRef-Public-Domain": "public domain, by statement of its maker",
+  "LicenseRef-Iowa-MIS": "free to use without restrictions"
+ }
+}

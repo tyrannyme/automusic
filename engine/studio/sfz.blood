@@ -1,0 +1,194 @@
+namespace studio
+
+fn archive_path(parent: str, child: str) -> str fails { Problem } {
+    let components: Vec<str> = []
+    for item in std.text.split("$parent/$child","/") {
+        if item=="" || item=="." { continue }
+        if item==".." {
+            if components.is_empty() { fail Problem { message:"SFZ path leaves its pack." } }
+            components.pop() ?? ""
+        } else { components.push(item.clone()) }
+    }
+    std.text.join(components,"/")
+}
+
+fn directory(path: str) -> str {
+    let at = std.text.rfind(path,"/") ?? 0u64
+    path[..at].clone()
+}
+
+fn whitespace(b: u8) -> bool { b==32 || b==9 || b==13 || b==10 }
+fn word_char(b: u8) -> bool { (b>=65 && b<=90) || (b>=97 && b<=122) || b==95 || (b>=48 && b<=57) }
+
+fn sfz_text(bank: Bank, name: str, mut archives: Vec<zip.Archive>, mut stack: Vec<str>, mut shared: Vec<Vec<str>>) -> str
+    needs { std.sys.Fs } fails { Problem } {
+    if stack.len()>20 || listed(stack,name) { fail Problem { message:"Recursive SFZ include $name." } }
+    stack.push(name.clone())
+    let file = member(bank,"${bank.name}/$name",mut archives)?
+    let text = std.bytes.to_str(file) ?? fail Problem { message:"Expected UTF-8 in $name." }
+    let result = ""
+    // Names that the included maps define. They hold here too, after its own.
+    let below: Vec<Vec<str>> = []
+    for line in std.text.lines(text) {
+        let trim = std.text.trim(line)
+        if trim.starts_with("#include") {
+            let fields = std.text.split(trim,"\"")
+            if fields.len()<3 { fail Problem { message:"Expected a quoted include in $name." } }
+            let child = archive_path(directory(name),fields[1])?
+            // Most players look from the map that was opened first.
+            if !bank.checksums.contains("${bank.name}/$child") { child = archive_path(directory(stack[0]),fields[1])? }
+            result.push(sfz_text(bank,child,mut archives,mut stack,mut below)?)
+        } else { result.push(line) }
+        result.push("\n")
+    }
+    stack.pop() ?? ""
+    let body = ""
+    let vars: Vec<Vec<str>> = []
+    for line in std.text.lines(result) {
+        if std.text.trim(line).starts_with("#define") {
+            let row = std.text.split_whitespace(line)
+            if row.len()>=3 { vars.push(move row) }
+        } else { body.push(line); body.push("\n") }
+    }
+    vars.append_move(below)
+    for row in vars { body = std.text.replace(body,row[1],row[2]) }
+    shared.append_move(vars)
+    body
+}
+
+fn uncomment(text: str) -> str {
+    let w = std.bytes.Bytes.new()
+    let i = 0u64
+    while i<text.len() {
+        if text.byte(i)==47 && i+1<text.len() {
+            if text.byte(i+1)==47 { i = std.text.find_from(text,"\n",i+2) ?? text.len(); continue }
+            if text.byte(i+1)==42 { i = (std.text.find_from(text,"*/",i+2) ?? text.len())+2; continue }
+        }
+        w.push_byte(text.byte(i))
+        i += 1
+    }
+    std.bytes.Bytes.into_str_lossy(move w)
+}
+
+// Values may contain spaces, so look ahead for the next opcode followed by '='.
+fn opcodes(text: str) -> Map<str,str> {
+    let map = Map.new<str,str>()
+    let key = ""
+    let start = 0u64
+    let i = 0u64
+    while i<=text.len() {
+        let at = i
+        if i<text.len() {
+            if !word_char(text.byte(i)) || (i>0 && !whitespace(text.byte(i-1))) { i += 1; continue }
+            while i<text.len() && word_char(text.byte(i)) { i += 1 }
+        }
+        let last = i
+        while i<text.len() && whitespace(text.byte(i)) { i += 1 }
+        if at<text.len() && (i==text.len() || text.byte(i)!=61) { continue }
+        if key!="" {
+            let value = std.text.trim(text[start..at])
+            if value.len()>=2 && value.byte(0)==34 && value.byte(value.len()-1)==34 { value = value[1..value.len()-1].clone() }
+            map.insert(key.clone(),move value)
+        }
+        if at==text.len() { break }
+        key = text[at..last].clone()
+        i += 1
+        start = i
+    }
+    map
+}
+
+fn sfz_region(bank: str, parent: str, r: Map<str,str>, trigger: str) -> Region fails { Problem } {
+    let directory = archive_path(parent,std.text.replace(r.get("default_path") ?? "","\\","/"))?
+    let name = archive_path(directory,std.text.replace(r.get("sample") ?? "","\\","/"))?
+    Region {
+        file:"$bank/$name",
+        low:pitch(r.get("lokey") ?? (r.get("key") ?? "0"))?,
+        high:pitch(r.get("hikey") ?? (r.get("key") ?? "127"))?,
+        center:pitch(r.get("pitch_keycenter") ?? (r.get("key") ?? "60"))?,
+        lovel:argument(r.get("lovel") ?? "0")?, hivel:argument(r.get("hivel") ?? "127")?,
+        sequence:argument(r.get("seq_length") ?? "1")?,position:argument(r.get("seq_position") ?? "1")?,
+        mode:r.get("loop_mode") ?? "no_loop",
+        start:decimal(r.get("loop_start") ?? "0")?,end:decimal(r.get("loop_end") ?? "-1")?,
+        release_key:trigger!="attack",attack:decimal(r.get("ampeg_attack") ?? "0")?,
+        release:decimal(r.get("ampeg_release") ?? "0.03")?,decay:decimal(r.get("ampeg_decay") ?? "0")?,
+        sustain:decimal(r.get("ampeg_sustain") ?? "100")?/100.0,volume:decimal(r.get("volume") ?? "0")?,
+        tracking:decimal(r.get("amp_veltrack") ?? "100")?,pan:(decimal(r.get("pan") ?? "0")?/100.0).clamp(-1.0,1.0),
+        tuning:decimal(r.get("tune") ?? "0")?/100.0+decimal(r.get("transpose") ?? "0")?
+    }
+}
+
+fn read_regions(text: str, bank: str, parent: str) -> Vec<Region> fails { Problem } {
+    let control = Map.new<str,str>()
+    let global = Map.new<str,str>()
+    let group = Map.new<str,str>()
+    let rows: Vec<Region> = []
+    for section in std.text.split(uncomment(text),"<") {
+        let header = std.text.splitn(section,">",2)
+        if header.len()!=2 { continue }
+        let values = opcodes(header[1])
+        if header[0]=="control" { control = move values }
+        else if header[0]=="global" { global = move values }
+        else if header[0]=="group" { group = move values }
+        else if header[0]=="region" {
+            let r = control.clone()
+            for (k,v) in global.entries() { r.insert(k.clone(),v.clone()) }
+            for (k,v) in group.entries() { r.insert(k.clone(),v.clone()) }
+            for (k,v) in values.entries() { r.insert(k.clone(),v.clone()) }
+            let trigger = r.get("trigger") ?? "attack"
+            // A name with a star is a noise or a silence that the player makes itself.
+            if r.contains("sample") && !(r.get("sample") ?? "").starts_with("*") && listed(["attack","release","release_key"],trigger) {
+                rows.push(sfz_region(bank,parent,r,trigger)?)
+            }
+        }
+    }
+    rows
+}
+
+fn sfz_bank(origin: Origin, packs: [Pack]) -> Bank needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let key = origin.id
+    let data = library_page("origins/$key.json")?
+    let inventory = std.json.decode<Map<str,str>>(data) ?? fail Problem { message:"Invalid inventory for $key." }
+    let bank = Bank { name:key.clone(),packs:[],regions:[] }
+    for pack in packs {
+        if pack.name.starts_with("library-$key-") { bank.packs.push("${sample_home()}/samples/${pack.file}") }
+    }
+    let files: Vec<str> = []
+    for name in inventory.keys_view() {
+        bank.checksums.insert("$key/$name",inventory.get(name) ?? "")
+        if std.text.ascii_lower_str(name).ends_with(".sfz") { files.push(name.clone()) }
+    }
+    files.sort()
+    let local = origin.local.keys()
+    local.sort()
+    for name in local {
+        bank.checksums.insert("$key/$name",origin.local.get(name) ?? "")
+        files.push(name.clone())
+    }
+    if files.is_empty() { fail Problem { message:"No SFZ map for $key." } }
+    let first = files[0].clone()
+    for name in files { if name=="$key.sfz" || name.ends_with("/$key.sfz") { first = name.clone(); break } }
+    let archives: Vec<zip.Archive> = []
+    let stack: Vec<str> = []; let names: Vec<Vec<str>> = []
+    let text = sfz_text(bank,first,mut archives,mut stack,mut names)?
+    bank.regions = read_regions(text,key,directory(first))?
+    bank
+}
+
+fn banks(c: Catalog, p: Piece) -> Vec<Bank> needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let packs = needed(c,p)?
+    for pack in packs { if !here("${sample_home()}/samples/${pack.file}",pack.size) { fail Problem { message:AWAY.clone() } } }
+    let maps: Vec<Bank> = []
+    let solo = false
+    for part in p.parts { solo = solo || part.solo }
+    for origin in c.origins {
+        for part in p.parts {
+            if part.mute || (solo && !part.solo) { continue }
+            if part.instrument==origin.id {
+                maps.push(sfz_bank(origin,packs)?)
+                break
+            }
+        }
+    }
+    maps
+}

@@ -1,0 +1,150 @@
+namespace studio
+
+pub const RATE: f64 = 48000.0
+fn db(d: f64) -> f64 { std.f64.pow(10.0,d/20.0) }
+fn frames(t: f64) -> u64 { (t*RATE).round_ties_even().to_u64() }
+
+// Transposed direct form II. Round each operation in the input signal type.
+fn filter(mut y: [f32], b: f32, a1: f32, a2: f32, high: bool) {
+    let mid = if high { -2.0f32*b } else { 2.0f32*b }
+    for c in 0u64..2 {
+        let p = 0.0f32
+        let q = 0.0f32
+        for i in 0..y.len()/2 {
+            let j = i*2+c
+            let x = y[j]
+            let out = b*x+p
+            p = mid*x-a1*out+q
+            q = b*x-a2*out
+            y[j] = out
+        }
+    }
+}
+
+fn echo(mut y: [f32], quarter: f64, taps: [f32]) {
+    let wet = y.to_vec()
+    filter(mut wet,0.95831567,-1.914893,0.9183697,true)
+    filter(mut wet,0.05823671,-1.2109735,0.44392034,false)
+    for k in 0..taps.len() {
+        let offset = frames(quarter*0.75*(k+1).to_f64())
+        for i in offset..y.len()/2 {
+            let j = (i-offset)*2
+            let c = k%2
+            y[i*2+c] += wet[j+1-c]*taps[k]
+            y[i*2+1-c] += wet[j+c]*taps[k]*0.39
+        }
+    }
+}
+
+fn weight(mut y: [f32], ch: u64, b0: f64, b1: f64, b2: f64, a1: f64, a2: f64) {
+    for c in 0..ch {
+        let p = 0.0
+        let q = 0.0
+        for i in 0..y.len()/ch {
+            let j = i*ch+c
+            let x = y[j].to_f64()
+            let z = b0*x+p
+            p = q+b1*x-a1*z
+            q = b2*x-a2*z
+            y[j] = z.to_f32()
+        }
+    }
+}
+
+fn gated(blocks: [f64], threshold: f64) -> f64 {
+    let sum = 0.0
+    let count = 0u64
+    for b in blocks {
+        if b > threshold { sum += b
+            count += 1 }
+    }
+    sum/std.num.max(1u64,count).to_f64()
+}
+
+// NumPy sums contiguous float32 squares in eight lanes with 128-value leaves.
+fn pairwise(x: [f32]) -> f32 {
+    let n = x.len()
+    if n>128 {
+        let m = n/16*8
+        return pairwise(x[..m])+pairwise(x[m..])
+    }
+    let a = [0.0f32; 8]
+    let end = n/8*8
+    for j in 0..end { a[j%8] += x[j] }
+    let total = ((a[0]+a[1])+(a[2]+a[3]))+((a[4]+a[5])+(a[6]+a[7]))
+    for j in end..n { total += x[j] }
+    total
+}
+
+pub fn loudness(x: [f32], ch: u64) -> f64 {
+    let y = x.to_vec()
+    weight(mut y,ch,1.5351828863637502,-2.691804030199196,1.198426263333146,-1.6906995865986896,0.7325047060963897)
+    weight(mut y,ch,0.9950442970178917,-1.9900885940357833,0.9950442970178917,-1.990076284018423,0.9901009040531438)
+    let squares = Vec.filled(19200,0.0f32)
+    let blocks: Vec<f64> = []
+    let n = ((x.len()/ch).to_f64()/RATE-0.4)/0.1
+    for j in 0..n.max(0.0).round_ties_even().to_u64()+1 {
+        let sum = 0.0
+        let size = std.num.min(19200u64,y.len()/ch-j*4800)
+        for c in 0..ch {
+            for i in 0..size {
+                let z = y[(j*4800+i)*ch+c]
+                squares[i] = z*z
+            }
+            let energy = pairwise(squares[..size])*(1.0f32/19200.0f32)
+            sum += energy.to_f64()
+        }
+        blocks.push(sum)
+    }
+    let floor = db((-70.0+0.691)*2.0)
+    let power = gated(blocks,floor.max(gated(blocks,floor)*0.1))
+    -0.691+10.0*power.log10()
+}
+// Four phases of the 81-tap Kaiser FIR used by resample_poly(x,4,1).
+const FIR: [f32; 81] = [
+    -1.4319646184344358e-18, -0.0011305975494906306, -0.0021031678188592196, -0.001901667914353311,
+    3.7090410571505175e-18, 0.0029265140183269978, 0.0050185308791697025, 0.004252319224178791,
+    -6.989121965062673e-18, -0.0059320516884326935, -0.009790834039449692, -0.008026125840842724,
+    1.1214237284072268e-17, 0.01060509029775858, 0.0171151552349329, 0.013753958977758884,
+    -1.6183952466361272e-17, -0.01757916435599327, -0.027983276173472404, -0.022219885140657425,
+    2.1564830179828946e-17, 0.027866916730999947, 0.044051483273506165, 0.03479525446891785,
+    -2.6922558416673712e-17, -0.043423086404800415, -0.0686885342001915, -0.05442549288272858,
+    3.1772983401284606e-17, 0.06897234171628952, 0.11058972775936127, 0.08928334712982178,
+    -3.5644655197898255e-17, -0.12013435363769531, -0.2018844187259674, -0.17397774755954742,
+    3.8143134385779974e-17, 0.29654282331466675, 0.6334760785102844, 0.8996325731277466,
+    1.0006365776062012, 0.8996325731277466, 0.6334760785102844, 0.29654282331466675,
+    3.8143134385779974e-17, -0.17397774755954742, -0.2018844187259674, -0.12013435363769531,
+    -3.5644655197898255e-17, 0.08928334712982178, 0.11058972775936127, 0.06897234171628952,
+    3.1772983401284606e-17, -0.05442549288272858, -0.0686885342001915, -0.043423086404800415,
+    -2.6922558416673712e-17, 0.03479525446891785, 0.044051483273506165, 0.027866916730999947,
+    2.1564830179828946e-17, -0.022219885140657425, -0.027983276173472404, -0.01757916435599327,
+    -1.6183952466361272e-17, 0.013753958977758884, 0.0171151552349329, 0.01060509029775858,
+    1.1214237284072268e-17, -0.008026125840842724, -0.009790834039449692, -0.0059320516884326935,
+    -6.989121965062673e-18, 0.004252319224178791, 0.0050185308791697025, 0.0029265140183269978,
+    3.7090410571505175e-18, -0.001901667914353311, -0.0021031678188592196, -0.0011305975494906306,
+    -1.4319646184344358e-18,
+]
+
+pub fn peak(x: [f32], ch: u64) -> f64 {
+    let top = 0.0f32
+    for c in 0..ch {
+        for i in 0..x.len()/ch {
+            let lo = std.num.max(10u64,i)-10
+            let hi = std.num.min(i+11,x.len()/ch)
+            let p = 0.0f32
+            let q = 0.0f32
+            let r = 0.0f32
+            for j in lo..hi {
+                let k = (i+10-j)*4
+                if k<80 {
+                    let a = x[j*ch+c]
+                    p += a*FIR[k+1]
+                    q += a*FIR[k+2]
+                    r += a*FIR[k+3]
+                }
+            }
+            top = top.max((x[i*ch+c]*FIR[40]).abs()).max(p.abs()).max(q.abs()).max(r.abs())
+        }
+    }
+    top.to_f64()
+}

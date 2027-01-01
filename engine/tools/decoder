@@ -1,0 +1,49 @@
+#!/bin/bash
+# From engine/, build just the shared decoder. Use the same release and
+# optimized synthesis as the Linux soundfile 0.14.0 wheel.
+set -euo pipefail
+mkdir -p build
+tools/data
+ext=so
+if [[ $(uname -s) == Darwin ]]; then ext=dylib; fi
+cd build
+# Both write the names of their source files into error messages. Keep this computer's folders out of them.
+export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$PWD/="
+release=mpg123-1.32.3
+archive=$release.tar.bz2
+if ! test -f "$archive"; then
+    curl --max-time 90 -fLsS "https://www.mpg123.de/download/$archive" -o "$archive.tmp"
+    mv "$archive.tmp" "$archive"
+fi
+echo "2d9913a57d4ee8f497a182c6e82582602409782a4fb481e989feebf4435867b4  $archive" | shasum -a 256 --check
+tar xf "$archive"
+cp "$release/COPYING" mpg123-COPYING
+cp "$release/AUTHORS" mpg123-AUTHORS
+cmake -S "$release/ports/cmake" -B mpg-build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    -DBUILD_SHARED_LIBS=ON -DBUILD_LIBOUT123=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build mpg-build --target libmpg123 --parallel "${BLOOD_JOBS:-4}"
+cp mpg-build/src/libmpg123/libmpg123.$ext libmpg123.$ext.tmp
+mv libmpg123.$ext.tmp libmpg123.$ext
+
+mkdir -p vorbis
+cp ../tools/vorbis/{CMakeLists.txt,decode.c} vorbis/
+for package in libogg-1.3.5 libvorbis-1.3.7; do
+    archive=$package.tar.xz
+    family=${package#lib}
+    if ! test -f "$archive"; then
+        curl --max-time 90 -fLsS "https://downloads.xiph.org/releases/${family%%-*}/$archive" -o "$archive.tmp"
+        mv "$archive.tmp" "$archive"
+    fi
+    case $package in
+        libogg-*) sha=c4d91be36fc8e54deae7575241e03f4211eb102afb3fc0775fbbc1b740016705 ;;
+        *) sha=b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b ;;
+    esac
+    echo "$sha  $archive" | shasum -a 256 --check
+    tar xf "$archive" -C vorbis
+    cp "vorbis/$package/COPYING" "$package-COPYING"
+    cp "vorbis/$package/AUTHORS" "$package-AUTHORS"
+done
+cmake -S vorbis -B vorbis-build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release
+cmake --build vorbis-build --target recordings --parallel "${BLOOD_JOBS:-4}"
+cp vorbis-build/librecordings.$ext librecordings.$ext.tmp
+mv librecordings.$ext.tmp librecordings.$ext

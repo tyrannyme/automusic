@@ -1,0 +1,10 @@
+[
+    {
+        "version": "0.4.58",
+        "archive": "auto-blood-0.4.58-cdfde7f.tar.gz",
+        "sha256": "48dbb78aef14bdefe6ba545e93a2977c98f0c2ba1c5c1bce24647f872d9eae2f",
+        "copy": {
+            ".": "kit"
+        }
+    }
+]

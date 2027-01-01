@@ -1,0 +1,41 @@
+#!/bin/bash
+# Build against the packaged kit in a new, private workspace.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+kit=$(realpath "${1:?Pass the packed Auto Blood kit}")
+sha=$(python3 -c 'import json; print(json.load(open("kit.lock"))[0]["sha256"])')
+echo "$sha  $kit" | sha256sum -c -
+mkdir -p build
+dest=$(mktemp -d build/window.XXXXXXXX)
+mkdir "$dest/kit"
+tar xf "$kit" --strip-components=1 -C "$dest/kit"
+python3 - "$dest" <<'PYTHON'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+lock = json.loads(Path("kit.lock").read_text(encoding="utf-8"))
+lock[0]["copy"]["."] = str(root / lock[0]["copy"]["."])
+(root / "kit.lock").write_text(json.dumps(lock), encoding="utf-8")
+PYTHON
+check_kit() {
+    "$dest/kit/tools/whole" "$dest/kit.lock" --root . --archives "$(dirname "$kit")"
+}
+check_kit
+cp -R "$dest/kit/." "$dest/"
+for pkg in studio window; do
+    test ! -e "$dest/pkg/$pkg"
+    cp -R "$pkg" "$dest/pkg/"
+done
+tools/data "$dest/build/data"
+cp -R build/data/{script,notices} "$dest/build/data/"
+cp build/lib{recordings,mpg123,lzma}.so "$dest/build/"
+(
+    cd "$dest"
+    # Blood clears its cache now and then, and then needs the network once.
+    blood pkg lock --offline || blood pkg lock
+    if [[ ${CHECK_ONLY:-0} == 1 ]]; then blood check
+    else tools/build automusic window.main --lib stdc++ --release
+    fi
+)
+check_kit
+realpath "$dest/build/automusic"

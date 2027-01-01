@@ -1,0 +1,85 @@
+namespace studio
+
+@derive(std.Json)
+pub struct NoteOrigin { line: u64, bar: u64, offset: f64, row: u64 }
+
+@derive(std.Json)
+struct ScriptError { error: str }
+
+fn writing_names(c: Catalog) -> Vec<str> needs { std.sys.Process,std.sys.Fs } fails { Problem } {
+    let root = bundled_data()?
+    let names = matching_names(c,"")
+    let cfg = std.json.decode<Config>(read_text("$root/library.json")?) ?? fail Problem { message:"Restore library.json beside the music module." }
+    for id in cfg.ids { names.push(id.clone()) }
+    names
+}
+
+fn evaluate(source: str,c: Catalog) -> str needs { std.sys.Process,std.sys.Fs } fails { Problem } {
+    let root = bundled_data()?
+    let names = writing_names(c)?
+    let module = read_text("$root/automusic.ts")?
+    module.push("\nconst instruments = ${std.json.encode(names)}\n")
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("script",source)
+    w.key("modules"); w.begin_object(); w.field_str("automusic",module); w.end_object()
+    w.end_object()
+    let job = std.text.into_bytes(std.json.Writer.finish(move w))
+    if job.len()>8388608 { fail Problem { message:"Shorten the script to fit in 8 MiB." } }
+    let runner = if std.os.windows() { join(root,"script.exe") } else { join(root,"script") }
+    if std.os.macos() && file_name(program_folder()?)==.Some("MacOS") { runner = join(program_folder()?,"script") }
+    let cmd = std.sys.command(runner)
+    std.sys.arg(mut cmd,"--json-errors")
+    cmd.timeout_ns = 12000000000
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .Null
+    let child = try { std.sys.spawn_io(cmd,opts)? } catch { _ => fail Problem { message:"Missing TypeScript runner. Install Automusic again." } }
+    let out = std.bytes.Bytes.new()
+    let ok = try {
+        child.write_all(job.view_of())?
+        child.close_stdin()
+        while out.len()<=33554432 {
+            if child.read_stdout_within(mut out,13000000000)?==0 { break }
+        }
+        true
+    } catch { _ => false }
+    if !ok || out.len()>33554432 {
+        std.sys.IoChild.abort(move child)
+        fail Problem { message:"Script exceeded its limits. Check loops and shorten the score." }
+    }
+    let status = try { std.sys.IoChild.close_exit(move child)? } catch { _ => fail Problem { message:"Script stopped. Check loops and memory use." } }
+    let result = std.bytes.to_str(out.view_of()) ?? fail Problem { message:"Export the song with export default piece." }
+    let err = std.json.decode<ScriptError>(result) ?? ScriptError { error:"" }
+    if err.error!="" { fail Problem { message:err.error.clone() } }
+    if result=="" || !(status is .Code { code:0 }) { fail Problem { message:"Script stopped. Check loops and memory use." } }
+    result.clone()
+}
+
+fn typescript(source: str,c: Catalog) -> Piece needs { std.sys.Process,std.sys.Fs } fails { Problem } {
+    let result = evaluate(source,c)?
+    let script = std.json.decode<Written>(result) ?? fail Problem { message:"Export the song with export default piece." }
+    let p = read_piece(script.score)?
+    p.origins = move script.origins
+    p
+}
+
+@derive(std.Json)
+struct Converted { source: str }
+
+fn convert_score(args: [str],c: Catalog) -> str needs { std.sys.Process,std.sys.Fs,std.sys.Env } fails { Problem } {
+    if args.len()!=3 || !std.text.ascii_lower_str(args[2]).ends_with(".ts") { fail Problem { message:"Use convert SCORE NEW.ts." } }
+    let p = opened(args[1],c)?
+    let labels = [part_label(p,i) for i in 0..p.parts.len()]
+    for i in 0..labels.len() { p.parts[i].name = labels[i].clone() }
+    let json = write_piece(p)
+    let result = evaluate("import { rewrite } from 'automusic'\nexport default rewrite(JSON.parse(${std.json.encode(json)}))",c)?
+    let made = std.json.decode<Converted>(result) ?? fail Problem { message:"Cannot convert this score." }
+    if write_piece(typescript(made.source,c)?)!=json { fail Problem { message:"Conversion changed the score. Keep the original. No file was written." } }
+    save_text(args[2],made.source)?
+    let w = std.json.Writer.new()
+    w.begin_object(); w.field_str("file",absolute(args[2])?)
+    w.field_str("preserved","All evaluated score events and musical settings, verified by reopening. Unnamed parts use instrument labels.")
+    w.field_str("limitations","Loops, helpers, comments and random choices become fixed events. Reviews and takes stay with the original.")
+    w.end_object()
+    std.json.Writer.finish(move w)
+}

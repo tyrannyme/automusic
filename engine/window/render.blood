@@ -1,0 +1,148 @@
+namespace window
+
+// Render from immutable score snapshots. The device and live history stay
+// with the window. A late mix can never replace a more recent revision.
+struct Render {
+    path: str = "", serial: u64, score: studio.Piece, looped: bool = false
+    export: str = "", second: str = "", other: Option<studio.Piece> = .None
+    strike: Option<studio.NoteEdit> = .None, span:Option<[f64;2]> = .None
+    previous: Option<studio.Timeline> = .None
+}
+struct Rendered {
+    serial: u64, mix: Option<studio.Timeline> = .None, pcm: Vec<i16> = []
+    attack: bool = false, other: Vec<Recording> = [], shape: Option<Shape> = .None
+    export: str = "", error: str = "", span:Option<[f64;2]> = .None
+}
+struct Work {
+    busy: str = "", serial: u64 = 0, export: str = "", second: str = ""
+    writing: bool = false, span:Option<[f64;2]> = .None
+}
+fn produce(move r: Render,mut queue:Vec<Render>,work: std.sync.Channel<Render>,done: std.sync.Channel<Rendered>)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra } fails { studio.Problem } {
+    if r.strike is .Some(note) {
+        let one = r.score.clone(); one.parts = [r.score.parts[note.part].clone()]; one.room = 0.0
+        studio.all_here(one)?
+        let empty = studio.score_only(r.score)
+        let sound = empty.strike(note)?
+        let _ = done.send(Rendered { serial:r.serial,attack:true,pcm:samples(sound,1.0) })
+        return
+    }
+    if r.export!="" && !r.looped && !studio.missing(r.score)?.is_empty() && heard(r.path,r.score) is .Some(mix) {
+        studio.write_export(r.export,r.score,if r.span is .Some(s) { studio.excerpt(mix.audio,s[0],s[1]) } else { mix.audio.clone() },false)?
+        let _ = done.send(Rendered { serial:r.serial,export:r.export.clone() })
+        return
+    }
+    studio.all_here(r.score)?
+    let mix = if r.previous is .Some(old) {
+        let prior = move old
+        prior.follow(r.score)?
+        move prior
+    } else if r.looped { studio.loop_preview(r.score)? } else { studio.preview(r.score,0.0,.None)? }
+    if r.export!="" {
+        studio.write_export(r.export,r.score,if r.span is .Some(s) { studio.excerpt(mix.audio,s[0],s[1]) } else { mix.audio.clone() },r.looped)?
+        let _ = done.send(Rendered { serial:r.serial,export:r.export.clone() })
+        return
+    }
+    // Something newer waits already. It goes on from here.
+    while work.len()>0 { queue.push(try { work.recv()? } catch { _ => break }) }
+    if r.second=="" && !r.looped && (queue.find_index { q => q.export=="" && q.strike is .None }) is .Some(j) {
+        if !queue[j].looped { queue[j].previous = .Some(move mix) }
+        return
+    }
+    let other: Vec<Recording> = []
+    let shape = make_shape(mix,studio.version(r.score))
+    let pcm = samples(mix.audio,1.0)
+    if r.second!="" {
+        let _ = done.send(Rendered { serial:r.serial,pcm:pcm.clone(),shape:.Some(shape.clone()) })
+        let second = studio.score_file(r.second)?
+        studio.all_here(second)?
+        other.push(recording(r.second,second)?)
+    } else if r.other is .Some(p) {
+        other.push(recording("",p)?)
+    }
+    if !other.is_empty() {
+        let gains = try { studio.match_pair(mix.audio,other[0].mix.audio)? } catch { _ => [1.0f64,1.0f64] }
+        pcm = samples(mix.audio,gains[0])
+        other[0].pcm = samples(other[0].mix.audio,gains[1])
+    }
+    let _ = done.send(Rendered { serial:r.serial,mix:.Some(move mix),pcm:move pcm,shape:.Some(move shape),other:move other })
+}
+fn renderer(work: std.sync.Channel<Render>,done: std.sync.Channel<Rendered>)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra } {
+    let queue:Vec<Render> = []
+    loop {
+        if queue.is_empty() { queue.push(try { work.recv()? } catch { _ => break }) }
+        while work.len()>0 { queue.push(try { work.recv()? } catch { _ => break }) }
+        let r = try { queue.remove(0)? } catch { _ => break }
+        // Only the newest of a run of quick changes is worth hearing. What an
+        // earlier one had to start from goes on to it.
+        if r.export=="" && r.second=="" {
+            let strike = r.strike is .Some(_)
+            if (queue.find_index { q => q.export=="" && (q.strike is .Some(_))==strike }) is .Some(j) {
+                if !strike && r.previous is .Some(old) && queue[j].previous is .None && queue[j].looped==r.looped { queue[j].previous = .Some(move old) }
+                continue
+            }
+        }
+        let attack = r.strike is .Some(_); let serial = r.serial; let path = r.export.clone(); let span = r.span.clone()
+        if path=="" && work.is_closed() { continue }
+        try { produce(move r,mut queue,work,done)? } catch { studio.Problem { message } => {
+            let _ = done.send(Rendered { serial,attack,export:move path,span:move span,error:message.clone() })
+        } }
+    }
+}
+fn Player.render_tick(mut t: Player,mut tracks: Vec<Recording>,mut k: auto.look.Look,work: std.sync.Channel<Render>,done: std.sync.Channel<Rendered>,silent: bool) -> bool needs { auto.audio.Device,std.sys.Fs,std.sys.Env,std.sys.Process } {
+    let changed = false
+    let serial = t.listen_state.serial
+    if t.work.serial!=serial { t.work.busy = ""; t.work.serial = serial }
+    if t.work.second!="" {
+        t.listen_state.requested = false
+        t.work.busy = "Preparing takes A and B…"
+        let _ = work.send(Render { serial,score:tracks[0].mix.score.clone(),looped:t.looped,second:std.mem.replace(mut t.work.second,"") })
+    }
+    if t.work.export!="" {
+        t.work.writing = true
+        let _ = work.send(Render { path:tracks[t.files.take].path.clone(),serial,score:t.p.clone(),looped:t.looped && t.work.span is .None,export:std.mem.replace(mut t.work.export,""),span:std.mem.replace(mut t.work.span,.None) })
+    }
+    while done.len()>0 {
+        let result = try { done.recv()? } catch { _ => break }
+        changed = true
+        if result.export!="" {
+            t.work.writing = false
+            if result.error==studio.AWAY { t.lacks(mut k,.Export,result.export,false,result.span) } else if result.error!="" { k.keep(result.error) } else { k.tell("Saved ${result.export}.","",0) }
+            continue
+        }
+        if result.serial!=serial { continue }
+        if result.attack {
+            if result.error==studio.AWAY { t.lacks(mut k,.Nothing) } else if result.error!="" { k.keep(result.error) }
+            else if !silent && !t.time.playing && !result.pcm.is_empty() { let _ = auto.audio.preview(result.pcm,2,0) }
+            continue
+        }
+        if result.error!="" {
+            t.listen_state.waiting = false
+            t.work.busy = ""; if result.error==studio.AWAY { t.lacks(mut k,.Mix) } else { k.keep(result.error) }
+            if !t.listen_state.ready && tracks[t.files.take].pcm.is_empty() { t.time.playing = false; t.listen_state.waiting = false }
+            continue
+        }
+        let i = t.files.take
+        if result.shape is .Some(shape) { t.use_shape(shape) }
+        t.monitor.exchange = true; t.monitor.asked = t.mixer.drag!=0 || t.monitor.dragging
+        tracks[i].pcm = std.mem.replace(mut result.pcm,[])
+        t.listen_state.ready = true; t.listen_state.partial = false; t.listen_state.waiting = false
+        t.restart = t.time.playing
+        if result.mix is .Some(mix) {
+            t.work.busy = ""
+            // Names may have changed meanwhile. They don't sound.
+            let score = tracks[i].mix.score.clone()
+            if !t.monitor.sent { t.monitor.room = mix.room }
+            tracks[i].mix = move mix; tracks[i].mix.score = move score
+            if !result.other.is_empty() {
+                let other = try { result.other.pop()? } catch { _ => continue }
+                if other.path!="" {
+                    if tracks.len()==1 { tracks.push(move other) } else { tracks[1] = move other }
+                } else if tracks.len()==2 { tracks[1-i].pcm = std.mem.replace(mut other.pcm,[]) }
+            }
+        } else { t.work.busy = "Matching take B…" }
+    }
+    if t.work.busy!="" || t.work.writing { k.again(12) }
+    changed
+}

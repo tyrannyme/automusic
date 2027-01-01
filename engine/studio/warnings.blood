@@ -1,0 +1,111 @@
+namespace studio
+
+fn display(n: f64) -> str {
+    if n.floor()==n && n.abs()<9.0e15 { return "${n.to_i64()}" }
+    std.json.encode(n)
+}
+
+fn rounded(n: f64, digits: u64) -> f64 {
+    std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(n,digits)) ?? n
+}
+
+fn fields_text(move names: Vec<str>) -> str {
+    names.sort()
+    for s in mut names { s = "`$s`" }
+    std.text.join(names,", ")
+}
+
+fn earlier(a: [f64], b: [f64]) -> std.Ordering {
+    for i in 0u64..4 {
+        if a[i]<b[i] { return .Less }
+        if a[i]>b[i] { return .Greater }
+    }
+    .Equal
+}
+
+fn note_order(part: Part) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..part.notes.len() { order.push(i) }
+    order.sort_by { i,j => earlier(part.notes[i],part.notes[j]) }
+    order
+}
+
+fn require_instrument(c: Catalog, name: str) -> u64 fails { Problem } {
+    instrument_index(c,name) ?? fail unknown_sound(c,name)
+}
+
+fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
+    let w: Vec<str> = []
+    let rock = p.mix=="rock"
+    if rock && (p.compressor || p.drive!=0.0) {
+        w.push("The rock mix has its own `compressor` and `drive`. These do nothing in it.")
+    }
+    if p.extra.len()>0 { w.push("Automusic does not use ${fields_text(p.extra.keys())} in the piece.") }
+    for j in 0..p.parts.len() {
+        let part = p.parts[j]
+        let name = part.instrument
+        let inst = c.instruments[require_instrument(c,name)?]
+        let title = if part.name=="" { name } else { part.name }
+        let who = "Part ${j+1} ($title)"
+        let order = note_order(part)
+        let ends = [0.0f64;128]
+        if inst.monophonic {
+            for k in 1..order.len() {
+                if part.notes[order[k]][0]==part.notes[order[k-1]][0] {
+                    w.push("$who: $name plays one note at a time. Write a chord on several parts.")
+                    break
+                }
+            }
+        }
+        for i in order {
+            let note = part.notes[i]
+            let b = note[0]
+            let key = note[1].to_u64()
+            if inst.bounds.len()==2 {
+                let lo = inst.bounds[0]
+                let hi = inst.bounds[1]
+                if inst.hits.len()>0 {
+                    if !inst.hits.contains("$key") { w.push("$who at beat ${display(b)}: $name has no sound on $key.") }
+                } else if key<lo || key>hi {
+                    w.push("$who at beat ${display(b)}: ${pitch_name(key)} is outside the $name, ${pitch_name(lo)} to ${pitch_name(hi)}.")
+                }
+            }
+            if ends[key]>b+0.002 { w.push("$who at beat ${display(b)}: ${pitch_name(key)} starts while it is still sounding.") }
+            ends[key] = b+note[2]
+        }
+        if !part.bend.is_empty() { w.push("$who has pitch bends. They are kept for MIDI, and the render does not play them.") }
+        let ignored: Vec<str> = []
+        let played = [false;128]
+        for e in part.cc { played[e[1].to_u64()] = true }
+        for k in 0u64..128 {
+            if physical(name) && (k==1 || k==74) { continue }
+            if played[k] && k!=7 && k!=11 && k!=64 { ignored.push("$k") }
+        }
+        if !ignored.is_empty() { w.push("$who has controllers the render does not play: ${std.text.join(ignored,", ")}.") }
+        let unused: Vec<str> = []
+        for key in part.options.keys_view() {
+            if (key=="width" && part.width==0.0) || (key=="amp_gain" && part.amp_gain==0.0) ||
+                (key=="left_hand" && !part.left_hand) || (key=="cabinet" && part.cabinet=="") { continue }
+            if !listed(inst.options,key) { unused.push(key.clone()) }
+        }
+        if !unused.is_empty() { w.push("$who: $name does not use ${fields_text(move unused)}.") }
+        if part.take>inst.takes { w.push("$who: $name has ${inst.takes} takes, so this plays the first.") }
+        if !(rock && name=="lead-guitar") {
+            for how in part.techniques {
+                if how!="" { w.push("$who: techniques on notes are only played by the lead-guitar in the rock mix."); break }
+            }
+        }
+        if part.amp_gain!=0.0 && !rock { w.push("$who: `amp_gain` is only used in the rock mix. Here `gain` drives the amplifier.") }
+        if rock && part.pan!=0.0 && (name=="lead-guitar" || name=="rock-kit") {
+            w.push("$who: $name has its own place in the rock mix and does not follow `pan`.")
+        }
+        if part.extra.len()>0 { w.push("$who: Automusic does not use ${fields_text(part.extra.keys())}.") }
+    }
+    w
+}
+
+fn show_warnings(mut w: std.json.Writer, rows: [str]) {
+    w.key("warnings"); w.begin_array()
+    for i in 0..std.num.min(rows.len(),24u64) { w.str(rows[i]) }
+    w.end_array()
+}

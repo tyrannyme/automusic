@@ -1,0 +1,212 @@
+namespace window
+
+const FIND_PIECE:u32 = 210
+const PROJECTS:u32 = 240
+const ORDER:u32 = 212
+fn project_id() -> ui.Id { auto.look.id("project").child("projects") }
+
+fn Entry.matches(e:Entry,words:str) -> bool {
+    if words.trim()=="" { return true }
+    if auto.look.says("${e.title} ${e.bpm} bpm ${e.group}",words) { return true }
+    for a in e.score.parts { if auto.look.says("${a.name} ${a.instrument}",words) { return true } }
+    for s in e.score.sections { if auto.look.says(s.label,words) { return true } }
+    for r in e.saved.remarks { if auto.look.says(r.text,words) { return true } }
+    false
+}
+// The list a person sees. A piece they have open stays in its place even
+// when approving or renaming it has taken it out of the current filter.
+fn Files.shown(f:Files,keep:str = "") -> Vec<u64> {
+    let out:Vec<u64> = []
+    for i in 0..f.list.len() {
+        let e = f.list[i]
+        if keep!="" && e.path==keep { out.push(i); continue }
+        if f.projects.at is .Waits && e.approved { continue }
+        if f.projects.at is .Approved && !e.approved { continue }
+        if f.projects.at is .Loose && e.project is .Some(_) { continue }
+        if f.projects.at is .In { n } && e.project!=.Some(n) { continue }
+        if e.matches(f.query) { out.push(i) }
+    }
+    if f.alpha { out.sort_by { a,b => if f.list[a].title<f.list[b].title { .Less } else if f.list[a].title>f.list[b].title { .Greater } else { .Equal } } }
+    move out
+}
+// The next or previous piece in the order of the list, round its ends.
+fn Files.beside(f:Files,path:str,forward:bool) -> Option<u64> {
+    let rows = f.shown(path)
+    let n = rows.len()
+    if n==0 { return .None }
+    let .Some(i) = rows.find_index { j => f.list[j].path==path } else { return .Some(rows[0]) }
+    if n==1 { return .None }
+    .Some(rows[(i+if forward { 1 } else { n-1 })%n])
+}
+// A menu or a search result holds on to the piece while the list is sorted again.
+fn Files.row_of(f:Files,key:u64) -> Option<u64> { f.list.find_index { row => row.key==key } }
+fn Files.number_rows(mut f:Files) { for row in mut f.list { row.key = number(mut f.groups.paths,row.path) } }
+fn dot_hall(mut v:ui.View<auto.look.Do>,x:f32,y:f32,r:f32,c:u32) {
+    let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(x-r,y-r,2.0*r,2.0*r),radius:r,fill:ink(c) })
+}
+fn hall_icon(mut v:ui.View<auto.look.Do>,key:str,x:f32,y:f32,icon:auto.look.icon.Icon,size:f32,c:u32) {
+    auto.look.at(mut v,key,x-size*0.5,y-size*0.5) { mut v => auto.look.icon(mut v,"sign",icon,size,ink(c)) }
+}
+fn Player.hall(t:Player,k:auto.look.Look,mut v:ui.View<auto.look.Do>) {
+    let f = t.files
+    let rows = f.shown()
+    auto.wall.projects(mut v,k,"projects",PROJECTS,f.projects,k.w) { mut v,wide =>
+    let left = 18.0f32
+    let w = wide-left
+    rect(mut v,0.0,0.0,wide,k.h,0x15151c)
+    auto.look.at(mut v,"query",left,17.0) { mut v =>
+        auto.look.search(mut v,k,"input",FIND_PIECE,if w<880.0 { "Search pieces" } else { "Search pieces, projects, parts, moods or keys" },f.query,(w-435.0).clamp(128.0,645.0),0,true)
+    }
+    if w>660.0 { button(mut v,k,ORDER,wide-414.0,18.0,108.0,38.0,if f.alpha { "Title" } else { "Newest" },0x15151c,auto.look.icon.DOWN) }
+    button(mut v,k,OPEN,wide-282.0,18.0,114.0,38.0,"Open…",0x15151c,auto.look.icon.FOLDER)
+    button(mut v,k,CREATE,wide-156.0,18.0,126.0,38.0,"New piece",0x34343e,auto.look.icon.ADD)
+    if rows.is_empty() { label(mut v,"No matching pieces",left+18.0,120.0,22.0,0xaaaab7) }
+    v.col("songs",ui.Box { w:.Fill,h:.Fill,pad:ui.Insets { top:76.0,left } }) { mut v =>
+        auto.look.list(mut v,k,"scores",{ mut v =>
+            let at = v.scope_id()
+            let h = song_height(k,f.list.len())
+            auto.look.many(mut v,k,at,0.0,rows.len(),h) { mut v,j =>
+                let index = rows[j]
+                let e = f.list[index]
+                    v.stack("song$index",ui.Box.fixed(w,h)) { mut v =>
+                        let mid = h*0.5
+                        let x = if h>260.0 { 19.0f32 } else { 80.0f32 }
+                        let photo = (w*if h>260.0 { 0.14f32 } else { 0.23f32 }).max(if w<850.0 { 235.0 } else { 185.0 })
+                        if e.picture!=ui.ImageId.none() {
+                            auto.look.at(mut v,"preview",photo,0.0) { mut v => v.image("notes",ui.Size { w:w-photo,h },e.picture) }
+                        }
+                        v.stack("detail",ui.Box.fixed(w,h)) { mut v =>
+                        rect(mut v,5.0,h-1.0,w-23.0,1.0,0x303039)
+                        if f.groups.chosen.contains(e.key) { rect(mut v,0.0,10.0,3.0,h-20.0,0xffcd59) }
+                        let y = mid-if h>260.0 { 83.0f32 } else { 43.0f32 }
+                        let status = if e.approved { "Approved" } else { "To review" }
+                        let c = if e.approved { 0x91aba4u32 } else { 0xffcd59u32 }
+                        dot_hall(mut v,x+3.0,y,3.0,c)
+                        label(mut v,status,x+15.0,y-9.0,14.0,c,true)
+                        label(mut v,"·",x+92.0,y-9.0,14.0,0x9696a8)
+                        label(mut v,e.group,x+109.0,y-9.0,14.0,0xb8b8c5)
+                        let size = if h>260.0 { 33.0f32 } else { 23.0f32 }
+                        let title = auto.look.cut(mut v,e.title,auto.look.type.Type { face:17,size,line:size+4.0 },w*0.53)
+                        label(mut v,title,x,y+21.0,size,0xf3f2f8,true)
+                        label(mut v,"${auto.time.clock(e.seconds)}   ·   ${e.parts} parts   ·   ${e.bpm} bpm",x,y+if h>260.0 { 75.0 } else { 56.0 },15.0,0xb8b8c5)
+                        let px = if h>260.0 { 45.0f32 } else { 39.0f32 }
+                        let py = if h>260.0 { mid+72.0 } else { mid-3.0 }
+                        dot_hall(mut v,px,py,if h>260.0 { 26.0 } else { 20.0 },0xe1e1e9)
+                        let here = t.feedback.path==e.path && t.files.preview
+                        if h>260.0 {
+                            for m in 0..e.bars.len() {
+                                let r = (e.bars[m]*21.0).max(1.0)
+                                rect(mut v,93.0+4.0*m.to_f32(),py-r,2.0,2.0*r,if here && m.to_f64()*t.time.long<69.0*t.time.now { 0xffffff } else { 0x9696a8 })
+                            }
+                        }
+                        hall_icon(mut v,"more",if h>260.0 { 388.0 } else { 24.0 },if h>260.0 { py } else { mid+46.0 },auto.look.icon.MORE,18.0,0xe0e0eb)
+                        let tw = v.measure_text(title,auto.look.font(auto.look.type.Type { face:17,size,line:size+4.0 }))
+                        hall_icon(mut v,"arrow",x+tw+18.0,y+23.0+size*0.5,auto.look.icon.RIGHT,14.0,0xb8b8c5)
+                        hall_icon(mut v,"play",px+1.0,py,if here && t.time.playing { auto.look.icon.PAUSE } else { auto.look.icon.PLAY },18.0,0x151519)
+                        if f.query!="" && h<=260.0 {
+                            for a in e.score.parts {
+                                if auto.look.says("${a.name} ${a.instrument}",f.query) {
+                                    v.stack("found",ui.Box.fixed(w,h)) { mut v =>
+                                        label(mut v,a.name,x+23.0,y+83.0,13.0,0xc5b9ee)
+                                        hall_icon(mut v,"match",x+8.0,y+92.0,symbol_for(a.instrument),17.0,0xac9edd)
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                        }
+                    }
+                    auto.look.touched(mut v,k,SONG_ROW+index.to_u32(),false)
+            }
+        },true)
+    }
+    }
+}
+
+const SONG_ROW:u32 = 4000
+const SONG_MENU:u32 = 214
+const AUDITION_ROW:u32 = 215
+
+fn Player.hear_row(mut t:Player,n:u64,start:f64) {
+    let path = t.files.list[n].path
+    if path==t.feedback.path && !t.p.parts.is_empty() {
+        t.files.preview = true
+        if start>=0.0 { t.time.go(start*t.time.long); t.time.playing = true }
+        else { if t.time.now>=t.time.long { t.time.go(0.0) }; t.time.playing = !t.time.playing }
+    } else {
+        t.files.load = path.clone()
+        t.files.listen_at = start.max(0.0)
+    }
+}
+fn Player.row_touch(mut t:Player,mut k:auto.look.Look,n:u64,q:auto.look.Touch) {
+    if q.hand==.Up && k.carries() {
+        t.files.groups.press = .None
+        let wish = t.files.projects.dropped(mut k,t.files.groups.chosen)
+        if !(wish is .Nothing) {
+            t.files.groups.pending = .Some(move wish)
+            t.files.groups.chosen = []
+        }
+        return
+    }
+    if n>=t.files.list.len() { return }
+    let key = t.files.list[n].key
+    let tall = q.h>260.0
+    let y = q.y-q.h*0.5
+    if q.hand==.Up {
+        let .Some(press) = std.mem.replace(mut t.files.groups.press,.None) else { return }
+        if !press.seek && press.key==key && q.x>=0.0 && q.x<q.w && q.y>=0.0 && q.y<q.h {
+            t.files.groups.chosen = []
+            t.open_row(n)
+        }
+        return
+    }
+    if q.hand==.Drag {
+        let .Some(press) = t.files.groups.press else { return }
+        if press.key!=key || k.carries() { return }
+        if press.seek { t.hear_row(n,((q.x-93.0)/274.0).clamp(0.0,1.0).to_f64()); return }
+        if std.f32.hypot(q.x-press.x,q.y-press.y)>=auto.look.PULL {
+            if !t.files.groups.chosen.contains(key) { t.files.groups.chosen = [key] }
+            k.carry(t.files.list[n].picture,t.files.groups.chosen.len(),[],q.w/q.h.max(1.0))
+        }
+        return
+    }
+    if q.hand!=.Down { return }
+    t.files.groups.press = .None
+    if q.right || (tall && (q.x-388.0).abs()<20.0 && (y-72.0).abs()<20.0) || (!tall && q.x<60.0 && (y-46.0).abs()<20.0) {
+        if !t.files.groups.chosen.contains(key) { t.files.groups.chosen = [key] }
+        t.files.menu = key
+        k.open_at(SONG_MENU,q.left+q.x,q.top+q.y)
+    } else if q.ctrl {
+        if t.files.groups.chosen.contains(key) {
+            t.files.groups.chosen = [x for x in t.files.groups.chosen if x!=key]
+        } else { t.files.groups.chosen.push(key) }
+    } else if tall && (y-72.0).abs()<28.0 && q.x>=93.0 && q.x<=367.0 {
+        t.files.groups.press = .Some(SongPress { key,x:q.x,y:q.y,seek:true })
+        t.hear_row(n,((q.x-93.0)/274.0).to_f64())
+    } else if q.x<75.0 && (y-if tall { 72.0f32 } else { -3.0f32 }).abs()<28.0 {
+        t.hear_row(n,-1.0)
+    } else if !q.middle { t.files.groups.press = .Some(SongPress { key,x:q.x,y:q.y }) }
+}
+fn Player.open_row(mut t:Player,n:u64) {
+    if n>=t.files.list.len() { return }
+    t.files.preview = false
+    t.files.listen_at = -1.0
+    if t.files.list[n].path==t.feedback.path && !t.p.parts.is_empty() { t.files.page = false }
+    else { t.files.load = t.files.list[n].path.clone() }
+}
+fn overview(p:studio.Piece,seconds:f64) -> Vec<f32> {
+    let bars = Vec.filled(69,0.0f32)
+    if seconds<=0.0 { return bars }
+    for a in p.parts {
+        if a.mute { continue }
+        for note in a.notes {
+            let start = (studio.seconds(p,note[0])*69.0/seconds).to_u64()
+            let end = (studio.seconds(p,note[0]+note[2])*69.0/seconds).to_u64()
+            for i in start..std.num.min(69u64,end+1) { bars[i] += note[3].to_f32()/(1.0+(i-start).to_f32()) }
+        }
+    }
+    let peak = 0.001f32
+    for b in bars { peak = peak.max(b) }
+    for i in 0..bars.len() { bars[i] = std.f32.sqrt(bars[i]/peak) }
+    move bars
+}

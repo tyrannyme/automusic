@@ -1,0 +1,18 @@
+{
+ "solo-violin": {"gain": 0.68, "release": 0.2, "sustain": true, "pitched": true, "samples": [
+   {"file": "57.ogg", "midi": 57, "tune": 0},
+   {"file": "69.ogg", "midi": 69, "tune": 0},
+   {"file": "81.ogg", "midi": 81, "tune": 0},
+   {"file": "93.ogg", "midi": 93, "tune": 0},
+   {"file": "60.ogg", "midi": 60, "tune": 0},
+   {"file": "72.ogg", "midi": 72, "tune": 0},
+   {"file": "84.ogg", "midi": 84, "tune": 0},
+   {"file": "64.ogg", "midi": 64, "tune": 0},
+   {"file": "76.ogg", "midi": 76, "tune": 0},
+   {"file": "88.ogg", "midi": 88, "tune": 0},
+   {"file": "55.ogg", "midi": 55, "tune": 0},
+   {"file": "67.ogg", "midi": 67, "tune": 0},
+   {"file": "79.ogg", "midi": 79, "tune": 0},
+   {"file": "91.ogg", "midi": 91, "tune": 0}
+ ]}
+}

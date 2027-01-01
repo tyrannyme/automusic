@@ -1,0 +1,10 @@
+Package {
+  name: "studio"
+  deps: [Dep { name: "auto.command", caps: [.Fs] }, Dep { name: "zip", source: .Blood }, Dep { name: "auto.formats", allow_ffi: true }, Dep { name: "auto.fetch", allow_ffi: true }, Dep { name: "mcp", source: .Blood }, Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }]
+  ffi: Ffi { symbols: ["am_*"], links: [
+    Link { include_dirs: ["vendor"], c_sources: ["fft.cpp","notice.cpp","mp3.cpp","xz.cpp"] }
+    Link { target: "linux", libs: ["stdc++"] }
+    Link { target: "macos", c_flags: ["-std=c++17"], libs: ["c++"] }
+    Link { target: "windows", c_flags: ["-std=c++17"], libs: ["msvcprt"] }
+  ] }
+}

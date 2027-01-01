@@ -1,0 +1,26 @@
+{
+ "vibraphone": {"gain": 0.65, "release": 0.16, "sustain": false, "pitched": true, "samples": [
+   {"file": "57-1.ogg", "midi": 57, "vel": 0.78, "tune": -1.25},
+   {"file": "81-1.ogg", "midi": 81, "vel": 0.78, "tune": 0.0},
+   {"file": "71-1.ogg", "midi": 71, "vel": 0.78, "tune": 0.0},
+   {"file": "60-1.ogg", "midi": 60, "vel": 0.78, "tune": -1.75},
+   {"file": "84-1.ogg", "midi": 84, "vel": 0.78, "tune": 0.0},
+   {"file": "74-1.ogg", "midi": 74, "vel": 0.78, "tune": 0.0},
+   {"file": "64-1.ogg", "midi": 64, "vel": 0.78, "tune": 0.0},
+   {"file": "88-1.ogg", "midi": 88, "vel": 0.78, "tune": 0.0},
+   {"file": "53-1.ogg", "midi": 53, "vel": 0.78, "tune": 4.0},
+   {"file": "77-1.ogg", "midi": 77, "vel": 0.78, "tune": 0.0},
+   {"file": "67-1.ogg", "midi": 67, "vel": 0.78, "tune": -0.5},
+   {"file": "57-2.ogg", "midi": 57, "vel": 0.43, "tune": 0.0},
+   {"file": "81-2.ogg", "midi": 81, "vel": 0.43, "tune": 0.0},
+   {"file": "71-2.ogg", "midi": 71, "vel": 0.43, "tune": -0.25},
+   {"file": "60-2.ogg", "midi": 60, "vel": 0.43, "tune": -1.0},
+   {"file": "84-2.ogg", "midi": 84, "vel": 0.43, "tune": 0.0},
+   {"file": "74-2.ogg", "midi": 74, "vel": 0.43, "tune": -0.25},
+   {"file": "64-2.ogg", "midi": 64, "vel": 0.43, "tune": 0.0},
+   {"file": "88-2.ogg", "midi": 88, "vel": 0.43, "tune": 0.0},
+   {"file": "53-2.ogg", "midi": 53, "vel": 0.43, "tune": 2.5},
+   {"file": "77-2.ogg", "midi": 77, "vel": 0.43, "tune": 0.0},
+   {"file": "67-2.ogg", "midi": 67, "vel": 0.43, "tune": -0.5}
+ ]}
+}

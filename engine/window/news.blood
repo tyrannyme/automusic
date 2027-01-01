@@ -1,0 +1,35 @@
+namespace window
+
+// The updater's words and questions come from the kit. Automusic says when it
+// may restart, and where to go on.
+const NEWS:u32 = 70
+const ABOUT:u32 = 74
+
+fn Player.version(t:Player) -> auto.look.Item {
+    let u = t.news.updates
+    let when = match u.last_check {
+        .Never => if u.installed=="" { "" } else { "  ·  Looking for updates" }
+        .Current => "  ·  Up to date"
+        .Offered => "  ·  ${u.version} is out"
+        .Failed { why } => "  ·  $why"
+    }
+    auto.look.Item { id:ABOUT,name:"Automusic ${studio.VERSION}$when",off:true }
+}
+// Words after "Restarts when". Empty when nothing would be lost.
+fn Player.unfinished(t:Player) -> str {
+    if t.needs.running { return "the recordings are here" }
+    if t.film.folder!="" { return "the video is done" }
+    if t.work.writing || t.work.export!="" { return "the export is done" }
+    if t.edit.drag || t.mixer.drag!=0 { return "you let go" }
+    if t.edit.request!=0 || t.work.busy!="" || t.feedback.pending!=0 { return "the change is saved" }
+    ""
+}
+fn Player.bookmark(t:Player) -> str {
+    if t.files.page || t.feedback.path=="" { "" } else { "${(t.time.now*1000.0).to_u64()} ${t.feedback.path}" }
+}
+// Back where the person was before the update: the piece and its time.
+fn reopened(mark:str) -> Option<(f64,str)> {
+    let cut = try { std.text.split_once(mark," ")? } catch { _ => return .None }
+    let ms = std.num.parse_u64(cut.before) ?? return .None
+    .Some((ms.to_f64()/1000.0,cut.after.clone()))
+}

@@ -1,0 +1,77 @@
+namespace window
+
+const VIDEO:u32 = 221
+const HD:u32 = 222
+const UHD:u32 = 223
+const CANCEL_VIDEO:u32 = 224
+struct Film { span:Option<[f64;2]> = .None, away:bool = false, large:bool = false, folder:str = "", output:str = "", cancel:bool = false, stopping:bool = false, next:u64 = 0, percent:u64 = 0 }
+struct MovieReport { error:str, stats:str, elapsed:u64, left:bool = false }
+struct MovieJob { from:f64, to:f64, source:str, start:u64, folder:str, output:str, large:bool, score:studio.Piece }
+
+fn Film.start(mut f:Film,output:str,large:bool,source:str,p:studio.Piece,jobs:std.sync.Channel<MovieJob>,mut k:auto.look.Look,span:Option<[f64;2]> = .None)
+    needs { std.sys.Fs } fails { studio.Problem } {
+    let start = std.perf.now_ns()
+    if f.folder!="" { fail studio.Problem { message:"A video is already being exported." } }
+    if !std.text.ascii_lower_str(output).ends_with(".mp4") { fail studio.Problem { message:"Choose a new .mp4 file." } }
+    if try { let _ = std.sys.Fs.stat(output)?; true } catch { _ => false } { fail studio.Problem { message:"Choose an unused name for the video." } }
+    let dir = "$output.job-${std.perf.now_ns()}"
+    try { std.sys.Fs.create_dir_mode(dir,448)? } catch { _ => fail studio.Problem { message:"Choose a writable folder for the video." } }
+    f.folder = dir.clone(); f.output = output.clone(); f.large = large; f.span = span.clone()
+    let part = span ?? [0.0f64,0.0]
+    let _ = jobs.send(MovieJob { from:part[0],to:part[1],source:source.clone(),start,folder:move dir,output:output.clone(),large,score:p.clone() })
+    k.keep("Mixing the video…","Cancel",CANCEL_VIDEO,"video")
+}
+fn movie_worker(jobs:std.sync.Channel<MovieJob>,done:std.sync.Channel<MovieReport>) needs { std.sys.Fs,std.sys.Process } {
+    loop {
+        let job = try { jobs.recv()? } catch { _ => break }
+        let path = "${job.folder}/score.json"
+        let stats = ""
+        let error = try {
+            studio.save_text(path,studio.write_piece(job.score))?
+            stats = studio.video_process(std.sys.Process.self_path()?,path,job.output,job.large,job.folder,job.source,job.from,job.to)?
+            ""
+        } catch { studio.Problem { message } => message.clone(), _ => "Could not start the video renderer." }
+        // The worker clears up after itself, so closing the window leaves nothing behind.
+        let left = try { std.sys.Fs.remove_tree(job.folder)?; false } catch { _ => true }
+        let _ = done.send(MovieReport { error:move error,stats:move stats,elapsed:std.perf.now_ns()-job.start,left })
+    }
+}
+// Ask the renderer to stop. False when it cannot be told.
+fn Film.stop(mut f:Film) -> bool needs { std.sys.Fs } {
+    if f.folder=="" || f.stopping { return true }
+    f.stopping = try { studio.save_text("${f.folder}/cancel","")?; true }
+        catch { _ => try { let _ = std.sys.Fs.stat(f.folder)?; false } catch { _ => true } }        // it has just finished
+    f.stopping
+}
+fn Film.tick(mut f:Film,mut k:auto.look.Look,done:std.sync.Channel<MovieReport>) -> bool needs { std.sys.Fs,std.sys.Env,std.sys.Stdio } {
+    if f.folder=="" { return false }
+    if done.len()>0 {
+        let report = try { done.recv()? } catch { _ => MovieReport { error:"Video export stopped.",stats:"",elapsed:0 } }
+        if std.sys.Env.var("AUTOMUSIC_TIMING") is .Some(_) {
+            std.sys.Stdio.eprintln("Video export from confirmation: ${report.elapsed/1000000} ms ${report.stats}")
+        }
+        k.settled("video")
+        if report.error=="" { k.tell("Saved ${f.output}.","",0) }
+        else if f.stopping { k.tell("Video export cancelled.","",0) }
+        else if report.error.contains(studio.AWAY) { f.away = true }
+        else { k.keep(report.error) }
+        if report.left { k.keep("Could not remove ${f.folder}.") }
+        f.folder = ""; if !f.away { f.output = "" }; f.stopping = false; f.cancel = false; f.percent = 0; f.next = 0
+        return true
+    }
+    k.again(80)
+    if f.cancel && !f.stopping {
+        f.cancel = false
+        if !f.stop() { k.keep("Could not cancel video export."); return true }
+        k.keep("Stopping video export…","OK",0,"video")
+        return true
+    }
+    if f.stopping || k.now<f.next { return false }
+    f.next = k.now+150000000
+    let progress = try { std.sys.Fs.read_text("${f.folder}/progress")? } catch { _ => return false }
+    let percent = std.num.parse_u64(progress) ?? 0
+    if percent<=f.percent { return false }
+    f.percent = percent
+    k.keep("Exporting video · $percent%","Cancel",CANCEL_VIDEO,"video")
+    true
+}

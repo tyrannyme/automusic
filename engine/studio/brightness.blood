@@ -1,0 +1,161 @@
+namespace studio
+
+// Welch spectrum with a periodic Hann window and 50% overlap. Each
+// channel is rounded before summing, as in scipy.signal.welch.
+fn welch(x: [f32], planar: bool) -> Vec<f32> needs { Fourier } {
+    let n = x.len()/2
+    let size = std.num.min(n,4096u64)
+    let hop = size-size/2
+    let count = (n-size)/hop+1
+    let win = Vec.filled(size,0.0f64)
+    let scale = 0.0f64
+    for i in 0..size {
+        win[i] = 0.5-0.5*(2.0*std.f64.PI*i.to_f64()/size.to_f64()).cos()
+        scale += win[i]*win[i]
+    }
+    scale = 1.0/(44100.0*scale).sqrt()
+    let power = Vec.filled(2049,0.0f32)
+    let samples = Vec.filled(size,0.0f32)
+    let block = Vec.filled(4096,0.0f64)
+    for c in 0u64..2 {
+        let sum = Vec.filled(2049,0.0f64)
+        for k in 0..count {
+            let from = k*hop*2+c
+            let avg = 0.0f32
+            for i in 0..size { samples[i] = x[from+2*i]; avg += samples[i] }
+            if planar { avg = pairwise(samples) }
+            avg /= size.to_f32()
+            for i in 0..size { block[i] = (x[from+2*i]-avg).to_f64()*(win[i]*scale) }
+            for i in size..4096 { block[i] = 0.0 }
+            assert Fourier.transform64(mut block,true)
+            sum[0] += block[0]*block[0]
+            sum[2048] += block[4095]*block[4095]
+            for i in 1u64..2048 {
+                let a = block[2*i-1]
+                let b = block[2*i]
+                sum[i] += 2.0*(a*a+b*b)
+            }
+        }
+        for i in 0u64..2049 { power[i] += (sum[i]/count.to_f64()).to_f32() }
+    }
+    power
+}
+
+// Rounded output of np.geomspace(30, 20000, 60). The frequencies define
+// the Welch weights. Their logarithms define the interpolation grid.
+const CENTERS: [f64;60] = [
+    30.0, 33.495318729313155, 37.39787922594256, 41.755129482443515,
+    46.62004568660623, 52.0517763149339, 58.11636126985415, 64.88753480405586,
+    72.44762199404173, 80.8885396623742, 90.3129139179971, 100.83532790187785,
+    112.58371490827342, 125.70091381942481, 140.34640576491864, 156.69825312031546,
+    174.95526441971856, 195.33941150365786, 218.09852829038272, 243.50932398268333,
+    271.88074734531864, 303.55774295651037, 338.92544510264105, 378.41386030624307,
+    422.5030954182466, 471.7291948385193, 526.6906578346158, 588.0557151974025,
+    656.570453704374, 733.0678871692586, 818.4780843652832, 913.8394769590942,
+    1020.3114849391229, 1139.188613040491, 1271.9161895531813, 1420.1079388685766,
+    1585.565601414365, 1770.3008395203087, 1976.5596955501135, 2206.849899665508,
+    2463.971359234965, 2751.050200582471, 3071.5767769616923, 3429.448104862944,
+    3829.0152446007764, 4275.1362012434, 4773.2349890624255, 5329.367577618519,
+    5950.295521266663, 6643.568167281049, 7417.614442099921, 8281.845331643108,
+    9246.76830167534, 10324.115049357508, 11526.984139210947, 12870.000257686937,
+    14369.492022585579, 16043.690509160893, 17912.950906626687, 20000.0,
+]
+
+fn power_sum(x: [f64]) -> f64 {
+    if x.len()>128 {
+        let mid = x.len()/16*8
+        return power_sum(x[..mid])+power_sum(x[mid..])
+    }
+    let a = [0.0f64;8]
+    let end = x.len()/8*8
+    for j in 0..end { a[j%8] += x[j] }
+    let total = ((a[0]+a[1])+(a[2]+a[3]))+((a[4]+a[5])+(a[6]+a[7]))
+    for j in end..x.len() { total += x[j] }
+    total
+}
+
+// The weighting grid depends only on the sample rate and FFT size.
+// Build it once for the orchestra, then apply it to each recording.
+struct Band {
+    weights: Vec<f64>
+    sum: f64
+}
+
+fn concert_grid() -> Vec<Band> {
+    let grid: Vec<Band> = []
+    for hz in CENTERS {
+        let weights = Vec.filled(2049,0.0f64)
+        for i in 0u64..2049 {
+            let d = eq_log2((i.to_f64()*(44100.0/4096.0)).max(1.0)/hz)/0.2
+            weights[i] = eq_weight(-0.5*(d*d))
+        }
+        let sum = power_sum(weights)
+        grid.push(Band { weights:move weights,sum })
+    }
+    grid
+}
+
+fn brightness(move x: Vec<f32>, row: Take, grid: [Band]) -> ConcertSource needs { Fourier } {
+    let a = source_frame(row.offset)
+    let b = if row.release>0.0 { source_frame(row.release) } else { a+44100 }
+    let power = welch(x[2*a..2*std.num.min(b,x.len()/2)],row.midi!=0.0)
+    let bands = Vec.filled(60,0.0f64)
+    for k in 0u64..60 {
+        let lanes = [0.0f64;4]
+        for i in 0u64..2048 {
+            lanes[i%4] = grid[k].weights[i].fma(power[i].to_f64(),lanes[i%4])
+        }
+        // The reference matrix-vector product uses four FMA chains and
+        // reduces them before adding the last (Nyquist) bin.
+        let value = (lanes[0]+lanes[2])+(lanes[1]+lanes[3])+grid[k].weights[2048]*power[2048].to_f64()
+        bands[k] = 10.0*eq_log10(value/grid[k].sum+1.0e-14)
+    }
+    ConcertSource { pcm:move x,power:move power,bands:move bands }
+}
+
+fn concert_taps(here: ConcertSource, other: ConcertSource, amount: f64, brighter: bool) -> Vec<f32> needs { Fourier } {
+    let curve = Vec.filled(60,0.0f64)
+    let centers = [0.0f64;60]
+    for i in 0u64..60 { centers[i] = eq_log(CENTERS[i]) }
+    let hi = if brighter { 8.0 } else { 1.0 }
+    for i in 0u64..60 { curve[i] = ((other.bands[i]-here.bands[i])*amount).clamp(-15.0,hi) }
+    let gain = Vec.filled(2049,0.0f64)
+    let power = Vec.filled(2049,0.0f64)
+    let j = 0u64
+    for i in 0u64..2049 {
+        let f = eq_log((i.to_f64()*(44100.0/4096.0)).max(1.0))
+        while j<59 && f>=centers[j+1] { j += 1 }
+        gain[i] = curve[j]
+        if j<59 && f>centers[j] {
+            let slope = (curve[j+1]-curve[j])/(centers[j+1]-centers[j])
+            gain[i] += slope*(f-centers[j])
+        }
+        power[i] = here.power[i].to_f64()*eq_power(gain[i]/10.0)
+    }
+    let total = power_sum(power)
+    let norm = 10.0*eq_log10(total/pairwise(here.power).to_f64())
+    let cep = Vec.filled(4096,0.0f64)
+    for i in 0u64..2049 {
+        let k = if i==0 { 0u64 } else { i*2-1 }
+        cep[k] = (gain[i]-norm)*10.0f64.ln()/20.0
+    }
+    assert Fourier.transform64(mut cep,false)
+    for i in 1u64..2048 { cep[i] *= 2.0 }
+    for i in 2049u64..4096 { cep[i] = 0.0 }
+    assert Fourier.transform64(mut cep,true)
+    Fourier.spectrum_exp(mut cep)
+    assert Fourier.transform64(mut cep,false)
+    let taps = Vec.filled(2048,0.0f32)
+    for i in 0u64..2048 {
+        if i>=1792 { cep[i] *= 1.0-(i-1792).to_f64()*(1.0/255.0) }
+        taps[i] = cep[i].to_f32()
+    }
+    taps
+}
+
+fn colour(mut x: [f32], taps: [f32]) needs { Fourier } {
+    for c in 0u64..2 {
+        let y = convolve(channel(x,c),taps)
+        for i in 0..y.len() { x[2*i+c] = y[i] }
+    }
+}

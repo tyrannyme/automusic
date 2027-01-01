@@ -1,0 +1,206 @@
+namespace studio
+
+// Resolve controller points once in sample time. Each voice has its own forward cursor.
+struct Hand { points: Vec<Vec<f64>>, rest: f64 }
+
+fn hand(p: Piece, part: Part, cc: f64, rest: f64) -> Hand {
+    let points: Vec<Vec<f64>> = []
+    for r in part.cc {
+        if r[1]==cc { points.push([frames(seconds(p,r[0])).to_f64(),r[2]/127.0]) }
+    }
+    points.sort_by { a,b => if a[0]<b[0] { .Less } else if a[0]>b[0] { .Greater } else { .Equal } }
+    Hand { points:move points,rest }
+}
+
+fn at_hand(h: Hand, mut index: u64, frame: u64) -> f64 {
+    let t = frame.to_f64()
+    if h.points.is_empty() || t<h.points[0][0] { return h.rest }
+    while index+1<h.points.len() && h.points[index+1][0]<=t { index += 1 }
+    let a = h.points[index]
+    if index+1==h.points.len() { return a[1] }
+    let b = h.points[index+1]
+    a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0])
+}
+
+// A damped normal mode, in quadrature so a ringing shell can change
+// frequency without resetting displacement or injecting energy.
+@derive(Copy)
+struct StringMode {
+    x: f64 = 0.0, y: f64 = 0.0, cos: f64 = 0.0, sin: f64 = 0.0, drive: f64 = 0.0
+}
+fn StringMode.tune(mut m: StringMode, hz: f64, loss: f64) {
+    let (s,c) = (std.f64.TAU*hz/RATE).sin_cos()
+    let r = (-loss/RATE).exp()
+    m.cos = c*r
+    m.sin = s*r
+}
+fn StringMode.tick(mut m: StringMode, force: f64) -> f64 {
+    let x = m.x*m.cos-m.y*m.sin
+    m.y = m.x*m.sin+m.y*m.cos+force*m.drive
+    m.x = x
+    x
+}
+
+// Shared bridge, air cavity and plate modes. Feed bridge velocity to the
+// body, letting it ring across plucks and after the player stops.
+fn glass_body(mut y: [f32]) {
+    let freq = [101.0f64,198.0,244.0,324.0,401.0,516.0,737.0,1110.0,1730.0,3040.0]
+    let weight = [0.35f64,0.66,0.63,0.48,0.57,0.35,0.53,0.27,0.52,0.32]
+    let body = [StringMode {};10]
+    for j in 0..body.len() {
+        let loss = 32.0+freq[j]*0.28
+        body[j].tune(freq[j],loss)
+        body[j].drive = 2.0*weight[j]*loss/RATE
+    }
+    let top = 0.0f64
+    for i in 0..y.len()/2 {
+        let bridge = y[2*i].to_f64()
+        let out = 0.58*bridge
+        for m in mut body {
+            m.tick(bridge)
+            out += m.y
+        }
+        top += 0.48*(out-top)
+        y[2*i] = top.to_f32()
+        y[2*i+1] = top.to_f32()
+    }
+}
+
+// Project the triangular displacement of a pulled string onto its modes.
+// Stiffness stretches the upper partials.
+// In tide-glass, six free shell modes unfold out of the string's harmonics.
+fn glass_note(mut y: [f32], note: [f64], start: u64, held: u64, depth: Hand, pos: f64) {
+    let key = note[1].clamp(36.0,84.0)
+    let hz = OMEGA[key.to_u64()]/std.f64.TAU
+    let v = note[3]/110.0
+    let rng = pluck_rng(note)
+    let pick = std.f64.PI*(0.283-0.20*pos+0.012*(rng.uniform()-0.5))
+    let n = std.num.min(32u64,(9200.0/hz).to_u64())
+    let strings = Vec.filled(n,StringMode {})
+    let shell = [StringMode {};6]
+    let ratios = [1.0f64,2.008,2.688,4.124,5.421,6.816]
+    let coupling = [0.44f64,0.37,0.68,0.43,0.31,0.24]
+    let idx = 0u64
+    let bend = at_hand(depth,mut idx,start)
+    let click = 0.0f64
+    let span = held+144000
+    for j in 0..n {
+        let h = (j+1).to_f64()
+        let cut = hz*h/(1050.0+4100.0*v*v)
+        // The bridge feels the slope (one factor of h), softened by the fingertip.
+        strings[j].x = (h*pick).sin()/(pick.sin()*h.pow(1.28)*(1.0+cut*cut))
+    }
+    for i in 0..std.num.min(y.len()/2,span) {
+        let t = i.to_f64()/RATE
+        if i%64==0 {
+            bend += 0.12*(at_hand(depth,mut idx,start+i)-bend)
+            let loss = if i>=held { 29.0 } else { 4.6 }
+            for j in 0..n {
+                let h = (j+1).to_f64()
+                let f = hz*h*(1.0+0.000039*(h*h-1.0)).sqrt()
+                strings[j].tune(f,loss*(1.0+0.008*h*h)+0.00064*f)
+            }
+            let open = bend*smooth((t-0.06)/0.82)
+            for j in 0..shell.len() {
+                let h = (j+1).to_f64()
+                shell[j].tune(hz*(h+open*(ratios[j]-h)),0.97+0.14*h)
+                shell[j].drive = coupling[j]*66.0/RATE*(-t*21.0).exp()
+            }
+        }
+        let wave = 0.0f64
+        for m in mut strings { wave += m.tick(0.0) }
+        let ring = 0.0f64
+        // The short force at release also excites shell modes at string nodes.
+        for j in 0..shell.len() {
+            if i==0 { shell[j].y = coupling[j] }
+            ring += shell[j].tick(wave)
+        }
+        click += 0.36*(rng.uniform()-0.5-click)
+        let nail = (0.16+0.63*v)*click*(-t*162.0).exp()
+        let env = smooth(t/0.0018)*smooth((span-1-i).to_f64()/2400.0)
+        y[2*i] += (0.123*v*v.sqrt()*env*(wave+nail+ring)).to_f32()
+    }
+}
+
+// One air column branching into two soft cavities. Inhaling contracts one
+// as it dilates the other. The written pitch remains locked to the bore.
+fn lung_note(mut y: [f32], note: [f64], start: u64, held: u64, air: Hand, mouth: Hand) {
+    let hz = OMEGA[note[1].clamp(43.0,81.0).to_u64()]/std.f64.TAU
+    let v = note[3]/96.0
+    let end = held+36000
+    let rng = pluck_rng(note)
+    let bore = [StringMode {};12]
+    let throat = [StringMode {};3]
+    let breath = 0.0f64
+    let pos = 0.0f64
+    let pressure = 0.0f64
+    let pi = 0u64
+    let bi = 0u64
+    let pulse = 1.0f64
+    let wind = 0.0f64
+    let pitch = hz
+    let flutter = rng.uniform()*std.f64.TAU
+    for i in 0..std.num.min(y.len()/2,end) {
+        let t = i.to_f64()/RATE
+        if i%32==0 {
+            let force = if i<held { at_hand(air,mut pi,start+i)*v } else { 0.0 }
+            pressure += (force-pressure)*(if i<held { 0.016 } else { 0.012 })
+            let shape = at_hand(mouth,mut bi,start+i)
+            pos += 0.006*(shape-pos)
+            let inhale = 0.5-0.5*(t*4.3).cos()
+            pitch = hz*(1.0-0.011*(-t*26.0).exp()+0.0021*(t*30.8+flutter).sin())
+            let sizes = [340.0+360.0*pos+160.0*inhale,1800.0-710.0*pos-260.0*inhale,2440.0+440.0*inhale]
+            for j in 0..throat.len() {
+                let loss = [242.0f64,375.0,598.0][j]
+                throat[j].tune(sizes[j],loss)
+                throat[j].drive = 2.0*loss/RATE
+            }
+            for j in 0..bore.len() {
+                let h = (j+1).to_f64()
+                let loss = 48.0+8.0*h
+                let aperture = if j%2==1 { 0.17+0.44*pos } else { 1.0 }
+                bore[j].tune(h*pitch,loss)
+                bore[j].drive = aperture*(1.0-(-loss/hz).exp())/h.pow(1.17)
+            }
+        }
+        pulse += pitch/RATE
+        let impulse = 0.0f64
+        if pulse>=1.0 {
+            pulse -= 1.0
+            impulse = pressure*(0.93+0.14*rng.uniform())
+        }
+        wind += 0.42*(rng.uniform()-0.5-wind)
+        breath += 0.017*(wind-breath)
+        let jet = (wind-breath)*(0.42+0.78*(-t*13.0).exp())*pressure
+        let tone = 0.0f64
+        for m in mut bore { tone += m.tick(impulse) }
+        for m in mut throat { m.tick(tone+jet) }
+        let vowel = 1.12*throat[0].y+0.74*throat[1].y+0.31*throat[2].y
+        let out = (0.147*(0.56*tone+vowel+0.09*jet)*smooth((end-1-i).to_f64()/4800.0)).to_f32()
+        y[2*i] += out
+        y[2*i+1] += out
+    }
+}
+
+fn physical(name: str) -> bool {
+    name=="tide-glass" || name=="lung-flute"
+}
+
+fn physical_line(mut y: [f32], p: Piece, part: Part, origin: u64) {
+    let glass = part.instrument=="tide-glass"
+    let motion = hand(p,part,1.0,if glass { 1.0 } else { 0.72 })
+    let position = hand(p,part,74.0,0.43)
+    for note in part.notes {
+        let start = frames(seconds(p,note[0]))
+        if start<origin || start-origin>=y.len()/2 { continue }
+        let end = frames(seconds(p,sustain(part.cc,note[0]+note[2])))
+        let first = 2*(start-origin)
+        if glass {
+            let idx = 0u64
+            glass_note(mut y[first..],note,start,end-start,motion,at_hand(position,mut idx,start))
+        } else {
+            lung_note(mut y[first..],note,start,end-start,motion,position)
+        }
+    }
+    if glass { glass_body(mut y) }
+}

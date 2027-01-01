@@ -1,0 +1,54 @@
+namespace window
+
+const REVERT:u32 = 218
+
+fn points(steps:[auto.look.Step<Step>]) -> Vec<studio.Point> {
+    [studio.Point { what:s.what.clone(),stamp:s.was.stamp.clone(),time:s.was.time } for s in steps]
+}
+fn steps(saved:[studio.Point]) -> Vec<auto.look.Step<Step>> {
+    [auto.look.Step<Step> { what:s.what.clone(),was:Step { stamp:s.stamp.clone(),time:s.time } } for s in saved]
+}
+fn Recording.resume_work(mut track:Recording) needs { std.sys.Fs } fails { studio.Problem } {
+    let state = studio.working(track.path)?
+    track.head = state.head.clone()
+    if state.head=="" { return }
+    track.history.back = steps(state.back)
+    track.history.forth = steps(state.forth)
+    if state.head==state.original && state.source!=studio.source_id(track.source) { return }
+    track.original = state.original.clone()
+    track.conflict = state.source!=studio.source_id(track.source)
+    if track.original!=state.head {
+        let base = studio.snapshot(track.path,state.original)?
+        track.base = move base
+        if track.stream_path!="" && state.balance && !track.conflict {
+            track.bundled = true
+            track.stream_stamp = state.original.clone()
+        }
+    }
+}
+fn Recording.keep_work(mut track:Recording,p:studio.Piece,balance:bool) needs { std.sys.Fs } fails { studio.Problem } {
+    let state = studio.Working { source:studio.source_id(track.source),original:track.original.clone(),head:studio.preserve(track.path,p)?,
+        back:points(track.history.back),forth:points(track.history.forth),balance }
+    if track.conflict { state.source = studio.working(track.path)?.source.clone() }
+    studio.publish_work(track.path,state,track.head)?
+    track.head = state.head.clone()
+}
+fn Player.prepare_path(mut t:Player,mut track:Recording) needs { std.sys.Fs,std.sys.Env } fails { studio.Problem } {
+    if track.path!="" { return }
+    let dir = home() ?? fail studio.Problem { message:"Choose a folder for the new piece." }
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => fail studio.Problem { message:"Cannot create the song folder." } }
+    let name = studio.file_title(track.mix.score.title)
+    let n = 1u64
+    loop {
+        let path = studio.join(dir,if n==1 { "$name.json" } else { "$name $n.json" })
+        if !(try { std.sys.Fs.stat(path)?.kind==.File } catch { _ => false }) {
+            let text = studio.write_piece(track.mix.score)
+            studio.save_text(path,text)?
+            track.path = path.clone(); track.source = text.clone()
+            track.feedback.path = path.clone(); t.feedback.path = move path
+            t.scan(dir)
+            break
+        }
+        n += 1
+    }
+}

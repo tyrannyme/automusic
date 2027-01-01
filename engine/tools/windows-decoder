@@ -1,0 +1,49 @@
+#!/bin/bash
+# Stage mpg123 for Windows. Clang assembles the GNU sources here, in COFF
+# format with the MS x64 ABI. Visual Studio compiles and links the DLL.
+set -euo pipefail
+root=$PWD; mkdir -p "$1"; dest=$(realpath "$1")
+mkdir -p "$dest/decoder/obj"
+tar xf build/mpg123-1.32.3.tar.bz2 -C "$dest/decoder" --strip-components=1
+cd "$dest/decoder"
+echo '#define ASMALIGN_BALIGN 1' >obj/config.h
+cmakefile=ports/cmake/src/libmpg123/CMakeLists.txt
+for file in $(sed -n '/if(MACHINE STREQUAL "amd64")/,/elseif(MACHINE STREQUAL "x86")/p' "$cmakefile" | sed -n 's@.*src/libmpg123/\(.*\.S\)".*@\1@p'); do
+    clang --target=x86_64-w64-windows-gnu -Iobj -DOPT_MULTI -DOPT_X86_64 -DOPT_AVX \
+        -DOPT_GENERIC -DOPT_GENERIC_DITHER -c "src/libmpg123/$file" -o "obj/$file.obj"
+done
+# Replace only the upstream YASM rules in the disposable source copy.
+python - "$cmakefile" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+src = path.read_text(encoding="utf-8")
+a = src.index("if(MSVC)\n    if(MACHINE")
+b = src.index('if(MACHINE STREQUAL "amd64")',a)
+src = src[:a]+'set(MACHINE amd64)\n'+src[b:]
+a = src.index('if(MSVC AND MACHINE MATCHES')
+b = src.index('target_link_libraries',a)
+src = src[:a]+'''foreach(FILE ${PLATFORM_SOURCES})
+    get_filename_component(FILENAME ${FILE} NAME)
+    target_sources(${TARGET} PRIVATE "${PROJECT_SOURCE_DIR}/../../obj/${FILENAME}.obj")
+endforeach()
+
+'''+src[b:]
+path.write_text(src,encoding="utf-8")
+PY
+
+# Compile the same scalar Vorbis inverse transform with the MS x64 ABI.
+# Other entry points use the normal Windows build. Translate ELF directives
+# only, leaving the arithmetic and constant pool intact.
+cd "$root"
+cp -r build/vorbis "$dest/"
+(
+    cd "$dest/vorbis"
+    v=libvorbis-1.3.7
+    sed '/^void mdct_init(/,/^}/d; /^void mdct_clear(/,/^}/d; /^void mdct_forward(/,$d' "$v/lib/mdct.c" >inverse.c
+    gcc -S -O3 -ffast-math -fno-tree-vectorize -ffp-contract=off -fPIC -mabi=ms -mno-red-zone \
+        -fno-asynchronous-unwind-tables -I"$v/lib" -I"$v/include" -Ilibogg-1.3.5/include \
+        -I"$root/build/vorbis-build"/libogg-1.3.5/include inverse.c
+    sed -E '/^[[:space:]]*\.(type|size|ident|file|section[[:space:]]+\.note)/d; s/^[[:space:]]*\.section[[:space:]]+\.rodata.*/.section .rdata,"dr"/' inverse.s >inverse-win.s
+    clang --target=x86_64-w64-windows-gnu -c inverse-win.s -o inverse.obj
+)

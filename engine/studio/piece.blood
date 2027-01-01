@@ -1,0 +1,207 @@
+namespace studio
+
+pub struct SectionMark { beat: f64, label: str }
+pub struct Piece {
+    origins: Vec<Vec<NoteOrigin>> = []
+    source_lines: Vec<Vec<Option<u64>>> = []
+    extra: Map<str,std.json.Value> = Map.new<str,std.json.Value>()
+    title: str = "Untitled"
+    meter: Vec<Vec<f64>> = [[0.0,4.0,4.0]]
+    sections: Vec<SectionMark> = []
+    ppq: u64 = 960
+    format: u64
+    parts: Vec<Part>
+    tempo: Vec<Vec<f64>> = [[0.0,500000.0]]
+    speed: f64 = 1.0
+    length: f64 = 0.0
+    ride: Vec<Vec<f64>> = []
+    compressor: bool = false
+    drive: f64 = 0.0
+    mix: str = "natural"
+    master: f64 = -3.0
+    room: f64 = 0.24
+    reverb: Option<str> = .None
+}
+pub struct Part {
+    extra: Map<str,std.json.Value> = Map.new<str,std.json.Value>()
+    options: Map<str,bool> = Map.new<str,bool>()
+    name: str = ""
+    bend: Vec<Vec<f64>> = []
+    techniques: Vec<str> = []
+    instrument: str = "piano"
+    notes: Vec<Vec<f64>> = []
+    cc: Vec<Vec<f64>> = []
+    ride: Vec<Vec<f64>> = []
+    amp_gain: f64 = 0.0
+    gain: f64 = 0.0
+    cabinet: str = ""
+    take: u64 = 1
+    left_hand: bool = false
+    width: f64 = 0.6
+    pan: f64 = 0.0
+    solo: bool = false
+    mute: bool = false
+}
+
+pub fn seconds(p: Piece, beat: f64) -> f64 {
+    let t = 0.0
+    for i in 0..p.tempo.len() {
+        let row = p.tempo[i]
+        let end = if i+1<p.tempo.len() { beat.min(p.tempo[i+1][0]) } else { beat }
+        t += (end-row[0])*(row[1]/1000000.0/p.speed)
+        if end==beat { break }
+    }
+    t
+}
+
+fn sustain(cc: [Vec<f64>], end: f64) -> f64 {
+    let held = false
+    for event in cc {
+        if event[1]!=64.0 { continue }
+        if event[0]<=end { held = event[2]>=64.0 }
+        else if held && event[2]<64.0 { return event[0] }
+    }
+    end
+}
+
+fn automate(mut y: [f32], points: [Vec<f64>], controller: bool, offset: u64, ch: u64) {
+    if points.len()==0 { return }
+    let k = 0u64
+    for i in 0..y.len()/ch {
+        let pos = if controller { (i+offset).to_f64() } else { (i+offset).to_f64()/RATE }
+        while k+1<points.len() && points[k+1][0]<=pos { k += 1 }
+        let a = points[k]
+        let value = a[1]
+        if pos<a[0] {
+            if controller { continue }
+        } else if k+1<points.len() {
+            let b = points[k+1]
+            value += (b[1]-a[1])/(b[0]-a[0])*(pos-a[0])
+        }
+        let scale = if controller { value/127.0 } else { db(value) }
+        for c in 0..ch { y[i*ch+c] = (y[i*ch+c].to_f64()*scale).to_f32() }
+    }
+}
+
+fn track(lib: Library, p: Piece, part: Part, offset: u64, n: u64) -> Vec<f32> needs { Fourier, std.tasks.Tasks } {
+    // Keep only the attacks of notes that can still be heard at this window.
+    let origin = offset
+    if offset!=0 && !soloist(part.instrument) {
+        for note in part.notes {
+            let on = seconds(p,note[0])
+            let end = seconds(p,sustain(part.cc,note[0]+note[2]))
+            if (end+5.035)*RATE>=offset.to_f64() { origin = std.num.min(origin,frames(on)) }
+        }
+        if part.instrument=="solo-violin-legato" { origin = std.num.max(origin,2400u64)-2400 }
+    }
+    let raw_audio = Vec.filled((offset-origin+n)*2,0.0f32)
+    let rock = p.mix=="rock"
+    let lead = rock && part.instrument=="lead-guitar"
+    let kit = rock && part.instrument=="rock-kit"
+    let bow = rock && part.instrument=="solo-violin-legato"
+    if lead { rock_lead(mut raw_audio,lib,p,part) }
+    if kit { rock_kit(mut raw_audio,lib.keys,p,part) }
+    if soloist(part.instrument) { solo_line(mut raw_audio,lib.net,p,part,origin) }
+    let modeled = physical(part.instrument)
+    if modeled { physical_line(mut raw_audio,p,part,origin) }
+    let count = if lead || kit || modeled || soloist(part.instrument) { 0u64 } else { part.notes.len() }
+    for k in 0..count {
+        let note = part.notes[k]
+        let on = seconds(p,note[0])
+        let dur = (seconds(p,sustain(part.cc,note[0]+note[2]))-on).max(0.035)
+        if frames(on)>=offset+n || (on+dur+5.0)*RATE<offset.to_f64() { continue }
+        let bend = -0.22
+        let slide = -0.27
+        if k>0 {
+            let prev = part.notes[k-1]
+            let gap = on-seconds(p,prev[0]+prev[2])
+            if gap>= -0.016 && gap<0.037 { bend = ((prev[1]-note[1])*0.82).clamp(-4.0,3.0) }
+            if gap>= -0.02 && gap<0.045 { slide = (prev[1]-note[1]).clamp(-4.0,4.0) }
+        }
+        let start = 2*(frames(on)-origin)
+        if electric(part.instrument) { electric_note(mut raw_audio[start..],lib.keys,part,k,dur,bend); continue }
+        if part.instrument.starts_with("solo-vi") {
+            let bank = key_bank(part.instrument)
+            if lib.keys.maps.get_view(bank) is .Some(rows) {
+                let s = rows.samples[pick_key(rows,bank,note)]
+                let id = "$bank/${s.file}"
+                if lib.keys.bows.get_view(id) is .Some(bow) { viola(mut raw_audio[start..],bow,s.midi,p,part,k,dur) }
+                if lib.keys.recordings.get_view(id) is .Some(raw) { violin(mut raw_audio,raw,s.midi,p,part,k,dur,origin) }
+            }
+            continue
+        }
+        if part.instrument=="acoustic-guitar" {
+            let joined = false
+            if k>0 {
+                let prev = part.notes[k-1]
+                let gap = note[0]-sustain(part.cc,prev[0]+prev[2])
+                joined = note[1]>prev[1] && note[1]-prev[1]<=3.0 && gap>=0.0 && gap<0.04
+            }
+            if lib.keys.maps.get_view(part.instrument) is .Some(rows) {
+                let rng = pluck_rng(note)
+                let s = rows.samples[fret(note,mut rng)-38]
+                if lib.keys.frets.get_view("acoustic-guitar/${s.file}") is .Some(points) {
+                    pluck(mut raw_audio[start..],points[..],s,note,dur,joined,mut rng)
+                }
+            }
+            continue
+        }
+        if is_piano(part.instrument) {
+            let key = piano_key(note[1],hammer(note[3],part.instrument=="felt-piano"))
+            if lib.strings.get_view(key) is .Some(sample) { piano_note(mut raw_audio[start..],sample,part,note,dur) }
+            continue
+        }
+        let x = if is_synth(part.instrument) { synth(part.instrument,note[1],note[3],dur,slide) }
+            else if is_keys(part.instrument) { play_keys(lib.keys,part,note,dur) }
+            else if part.instrument.starts_with("concert-") { concert_note(lib.concert,part,note,dur) }
+            else if lib.orchestra.sections.contains(part.instrument) || part.instrument=="orchestra-kit" { orchestral(lib.orchestra,part.instrument,note,dur) }
+            else { sampled(lib,part.instrument,note,dur,(raw_audio.len()-start)/2) }
+        for i in 0..std.num.min(x.len(),raw_audio.len()-start) { raw_audio[start+i] += x[i] }
+    }
+    let y = if offset==origin { move raw_audio } else { raw_audio[2*(offset-origin)..].to_vec() }
+    if part.instrument.starts_with("concert-") {
+        for i in 0..n {
+            let middle = (y[i*2]+y[i*2+1])*0.5
+            for c in 0u64..2 { y[i*2+c] = (y[i*2+c]-middle)*part.width.to_f32()+middle }
+        }
+    }
+    if !lead { electric_effect(mut y,part,seconds(p,1.0)) }
+    if bow {
+        for i in 0..n {
+            y[i*2] *= (1.0-part.pan/100.0).to_f32().sqrt()
+            y[i*2+1] *= (1.0+part.pan/100.0).to_f32().sqrt()
+        }
+    }
+    if part.instrument=="bell-synth" { echo(mut y,seconds(p,1.0),[0.235,0.12]) }
+    if part.instrument=="lead-synth" { echo(mut y,seconds(p,1.0),[0.19,0.097,0.055]) }
+    for cc in [7.0f64,11.0f64] {
+        let events: Vec<Vec<f64>> = []
+        for row in part.cc {
+            if row[1]==cc { events.push([frames(seconds(p,row[0])).to_f64(),row[2]]) }
+        }
+        events.sort_by { a,b =>
+            if a[0]<b[0] || (a[0]==b[0] && a[1]<b[1]) { .Less }
+            else if a[0]>b[0] || (a[0]==b[0] && a[1]>b[1]) { .Greater } else { .Equal }
+        }
+        automate(mut y,events,true,offset,2)
+    }
+    if lead || bow || kit {
+        rock_perform(mut y,part.instrument)
+        rock_level(mut y,part)
+        return y
+    }
+    if p.mix!="rock" { automate(mut y,part.ride,false,offset,2) }
+    let gain = if p.mix=="rock" { part.amp_gain } else { part.gain }
+    let angle = (part.pan+100.0)*std.f64.PI/400.0
+    let g = [angle.cos()*std.f64.sqrt(2.0)*db(gain),angle.sin()*std.f64.sqrt(2.0)*db(gain)]
+    for i in 0..y.len() { y[i] = (y[i].to_f64()*g[i%2]).to_f32() }
+    filter(mut y,0.99731934,-1.9946315,0.9946459,true)
+    if part.instrument=="rhythm-guitar" && part.cabinet!="" { speaker(mut y,lib,part) }
+    if rock { rock_perform(mut y,part.instrument); rock_level(mut y,part) }
+    y
+}
+
+pub struct Problem { message: str }
+fn is_synth(name: str) -> bool {
+    physical(name) || name=="bell-synth" || name=="lead-synth" || name=="pad-synth"
+}

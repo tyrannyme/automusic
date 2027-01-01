@@ -1,0 +1,180 @@
+namespace studio
+
+struct Voice {
+    number: u32, noise: f64, air: f64, swell: f64, ring: f64, rise: f64
+    long: f64, short: f64, bright: f64, level: f64, bloom: f64 = 0.0
+}
+
+fn player(name: str) -> Voice {
+    if name=="neural-violin" { Voice { number:0,noise:0.0,air:-14.0,swell:1.0,ring:0.045,rise:0.014,long:1.3,short:0.8,bright:0.08,level:-25.5,bloom:0.7 } }
+    else if name=="neural-cello" { Voice { number:2,noise:-11.0,air:-18.0,swell:1.0,ring:0.06,rise:0.018,long:1.11,short:0.76,bright:0.16,level:-25.0 } }
+    else if name=="neural-flute" { Voice { number:4,noise:-5.0,air:-14.0,swell:0.6,ring:0.03,rise:0.018,long:1.0,short:0.7,bright:0.12,level:-26.0 } }
+    else { Voice { number:10,noise:-9.5,air:-24.0,swell:0.6,ring:0.04,rise:0.02,long:0.8,short:0.6,bright:0.16,level:-28.0 } }
+}
+
+@derive(Copy)
+struct Event {
+    start: f64, end: f64, pitch: f64, velocity: f64, tick: u32
+    fresh: bool = true, a: u64 = 0, b: u64 = 0
+}
+
+fn voices(p: Piece, part: Part) -> Vec<Vec<Event>> {
+    let events: Vec<Event> = []
+    for n in part.notes {
+        events.push(Event { start:seconds(p,n[0]),end:seconds(p,n[0]+n[2]),pitch:n[1],velocity:n[3],tick:(n[0]*960.0).round_ties_even().to_u32() })
+    }
+    events.sort_by { a,b =>
+        if a.start<b.start || (a.start==b.start && a.pitch>b.pitch) { .Less }
+        else if a.start>b.start || (a.start==b.start && a.pitch<b.pitch) { .Greater } else { .Equal }
+    }
+    let lines: Vec<Vec<Event>> = []
+    for e in events {
+        let best = 999.0f64
+        let pick = lines.len()
+        let last = -1.0f64
+        for i in 0..lines.len() {
+            let v = lines[i][lines[i].len()-1]
+            if v.end-e.start>0.12f64.min(0.5*(v.end-v.start)).min(0.5*(e.end-e.start)) { continue }
+            let cost = (v.pitch-e.pitch).abs()
+            if cost<best || (cost==best && v.end>last) { best = cost; last = v.end; pick = i }
+        }
+        if pick==lines.len() { lines.push([e]) }
+        else {
+            let i = lines[pick].len()-1
+            lines[pick][i].end = last.min(e.start)
+            lines[pick].push(e)
+        }
+    }
+    lines
+}
+
+fn articulate(mut phrase: [Event]) {
+    let origin = phrase[0].start
+    for i in 0..phrase.len() {
+        let e = phrase[i]
+        let a = ((e.start-origin)*250.0).round_ties_even().to_u64()
+        if i>0 { a = std.num.max(a,phrase[i-1].a+1) }
+        let b = ((e.end.max(e.start+0.035)-origin)*250.0).round_ties_even()
+        if i+1<phrase.len() {
+            let next = phrase[i+1]
+            phrase[i+1].fresh = next.start-e.end>0.012 || next.pitch==e.pitch
+            let gap = if next.pitch==e.pitch { (0.25*(e.end-e.start)).min(0.05) } else { 0.0 }
+            b = b.min(((next.start-origin-gap)*250.0).round_ties_even())
+        }
+        phrase[i].a = a
+        phrase[i].b = std.num.max(a+1,b.max(0.0).to_u64())
+    }
+}
+
+fn seeded(v: Voice, e: Event, take: u64) -> Noise {
+    Noise.seed([take.to_u32(),v.number,e.pitch.to_u32(),e.tick])
+}
+
+fn cuts(phrase: [Event]) -> Vec<u64> {
+    let ends: Vec<u64> = [0]
+    let strength = Vec.filled(phrase.len(),-1.0f64)
+    for i in 1..phrase.len() {
+        let e = phrase[i]
+        let prev = phrase[i-1]
+        let rng = Noise.seed([e.pitch.to_u32(),e.tick])
+        let rest = ((e.start-prev.end).max(0.0)*100.0).round_ties_even()
+        let span = ((e.start-prev.start).min(2.0)*10.0).round_ties_even()
+        strength[i] = rest*32.0+span+rng.uniform()
+    }
+    if phrase.len()>=10 {
+        for i in 5..phrase.len()-4 {
+            let cut = true
+            for j in i-5..std.num.min(i+6,phrase.len()) { if strength[j]>strength[i] { cut = false } }
+            if cut { ends.push(i) }
+        }
+    }
+    ends.push(phrase.len())
+    ends
+}
+
+fn listen(net: Net, v: Voice, phrase: [Event], take: u64) -> Curves needs { std.tasks.Tasks } {
+    let pitches: Vec<u64> = [0]
+    let durations: Vec<u64> = [115]
+    let where: Vec<u64> = []
+    let origin = phrase[0].a
+    let end = origin
+    for e in phrase {
+        if e.a>end { pitches.push(0); durations.push(e.a-end) }
+        where.push(pitches.len())
+        pitches.push(e.pitch.to_u64())
+        durations.push(e.b-e.a)
+        end = e.b
+    }
+    pitches.push(0)
+    durations.push(125)
+    let style = expression(net,pitches,durations,v.number.to_u64())
+    let draws = Vec.filled(240+end-origin,0.5f64)
+    for i in 0..phrase.len() {
+        let e = phrase[i]
+        let k = 6*where[i]
+        let loud = (e.velocity-64.0)/32.0
+        let held = smooth(((e.b-e.a).to_f64()/250.0-0.35)/0.4)
+        style[k] = (0.4*style[k]+0.43+(0.07*loud).to_f32()).clamp(0.4,0.92)
+        style[k+2] = (style[k+2].to_f64()*(v.short+(v.long-v.short)*held)+0.038).clamp(0.07,0.83).to_f32()
+        style[k+3] = (style[k+3]+(v.bright*loud*0.5).to_f32()).clamp(0.12,0.6)
+        style[k+4] += if e.fresh { (0.05*loud).to_f32() } else { -0.06f32 }
+        style[k+5] = (style[k+5].to_f64()+(0.39f32-style[k+5]).to_f64()*held).to_f32()
+        let rng = seeded(v,e,take)
+        for j in e.a..e.b { draws[115+j-origin] = rng.uniform() }
+    }
+    curves(net,pitches,durations,style,v.number.to_u64(),draws)
+}
+
+struct Timbre { pitch: Vec<f64>, level: Vec<f64>, share: Vec<f64>, noise: Vec<f64> }
+
+fn hear(net: Net, v: Voice, phrase: [Event], take: u64) -> Timbre needs { std.tasks.Tasks } {
+    let ends = cuts(phrase)
+    let last = phrase[phrase.len()-1].b
+    let n = last+(6.0*v.ring*250.0).round_ties_even().to_u64()
+    let t = Timbre { pitch:Vec.filled(n,0.0f64),level:Vec.filled(n,0.0f64),share:Vec.filled(60*n,0.0f64),noise:Vec.filled(60*n,0.0f64) }
+    // Sections have independent draws. Share the neighbouring context and
+    // stitch only the middle frames, keeping the phrase in time order.
+    let indices: Vec<u64> = []
+    for block in 1..ends.len() { indices.push(block) }
+    let sections = std.tasks.par_map_dynamic(indices,1) { block =>
+        let lo = std.num.max(3u64,ends[block-1])-3
+        let hi = std.num.min(phrase.len(),ends[block]+3)
+        listen(net,v,phrase[lo..hi],take)
+    }
+    for block in 1..ends.len() {
+        let i = ends[block-1]
+        let j = ends[block]
+        let lo = std.num.max(3u64,i)-3
+        let result = sections[block-1]
+        let end = if j<phrase.len() { phrase[j].a } else { last }
+        for k in phrase[i].a..end {
+            let row = 115+k-phrase[lo].a
+            let y = result.values[row*126..row*126+126]
+            let pitch = result.pitch[row]
+            t.pitch[k] = pitch.to_f64()
+            t.level[k] = (20.0*positive(y[0]).max(1.0e-4).log10()).max(-80.0).to_f32().to_f64()
+            let f = 440.0f32*compression_power(2.0,(pitch-69.0)/12.0)
+            let sum = 0.0f64
+            for h in 0u64..60 {
+                let value = if f.to_f64()*(h+1).to_f64()<8000.0 { positive(y[h+1]) } else { 0.0 }
+                t.share[k*60+h] = value
+                sum += value
+                t.noise[k*60+h] = positive(y[61+h]-5.0)
+            }
+            for h in 0u64..60 { t.share[k*60+h] = (t.share[k*60+h]/sum.max(1.0e-7)).to_f32().to_f64() }
+        }
+    }
+    for i in 0..phrase.len() {
+        let b = phrase[i].b
+        let after = if i+1<phrase.len() { phrase[i+1].a } else { n }
+        for k in b..after {
+            t.pitch[k] = t.pitch[b-1]
+            t.level[k] = t.level[b-1]
+            for h in 0u64..60 {
+                t.share[60*k+h] = t.share[60*(b-1)+h]
+                t.noise[60*k+h] = t.noise[60*(b-1)+h]
+            }
+        }
+    }
+    t
+}

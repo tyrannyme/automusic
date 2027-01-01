@@ -1,0 +1,58 @@
+#!/bin/bash
+# tools/mac WORKSPACE SONGS ENCODERS KIT RUNNER OUT [REFERENCES]: put everything for the Mac package in
+# one new folder OUT. There `./make` builds, packs and tries it on Apple silicon. WORKSPACE, SONGS
+# and ENCODERS are those of tools/stage, KIT is the packed kit and RUNNER its script runner for the Mac.
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")/.."
+kit=$(realpath "$4") runner=$5 out=$6 references=${7:-}
+mkdir "$out"; out=$(realpath "$out")
+tools/stage "$1" "$2" "$3" "$out/stage"
+cd "$out/stage"
+mkdir resources macos
+mv linux/data linux/songs resources/
+rm -r linux resources/data/script licenses/ffmpeg licenses/script
+name=auto-ffmpeg-film-mac-arm64-8.1.2-r1
+echo "afe40a03fcea3eef8d86ccc4fc7cc321fd52b1feab08b3837fb664287898f995  $3/$name.tar.gz" | sha256sum -c --quiet -
+tar xf "$3/$name.tar.gz" --strip-components=1 -C macos
+mv macos/notices licenses/ffmpeg
+if [[ -n $runner ]]; then
+    mkdir ../runner; tar xf "$runner" -C ../runner
+    mv ../runner/notices licenses/script; cp ../runner/script macos/; rm -r ../runner
+fi
+cd - >/dev/null
+mkdir "$out/space" "$out/engine" "$out/engine/build"
+tar xf "$kit" --strip-components=1 -C "$out/space"
+cp -R studio window "$out/space/pkg/"
+cp -R tools cases package_check.py walk.py catalog.json library.json library.zip writing recordings "$out/engine/"
+cp build/{mpg123-1.32.3.tar.bz2,libogg-1.3.5.tar.xz,libvorbis-1.3.7.tar.xz,xz-5.8.2.tar.xz} "$out/engine/build/"
+if [[ -n $references ]]; then cp -R "$references" "$out/references"; fi
+cat >"$out/make" <<'MAKE'
+#!/bin/bash
+# ./make on a Mac with Apple silicon, Xcode's command line tools, CMake and Blood 0.0.30.
+# The packages land in packages/, and the last lines say what was tried.
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")"
+here=$PWD
+space/tools/needs
+command -v cmake >/dev/null || { echo "CMake is missing." >&2; exit 1; }
+[[ -x stage/macos/script ]] || { echo "Put the script runner for Apple silicon in stage/macos/script first." >&2; exit 1; }
+export MACOSX_DEPLOYMENT_TARGET=15.0 TMPDIR="$here/tmp/"
+mkdir -p tmp
+[[ -f engine/build/librecordings.dylib ]] || (cd engine && tools/decoder && tools/network) >decoders.log 2>&1 || { tail -30 decoders.log; exit 1; }
+(cd space && { blood pkg lock --offline || blood pkg lock; } && tools/build automusic window.main --release --lib c++) >window.log 2>&1 || { tail -40 window.log; exit 1; }
+cp space/build/automusic stage/macos/window
+mkdir -p stage/macos/lib
+cp space/build/lib/libwgpu_native.dylib stage/macos/lib/
+cp engine/build/lib{lzma,mpg123,recordings}.dylib stage/macos/
+chmod 755 stage/macos/{window,ffmpeg,script}
+rm -rf packages app
+python3 space/tools/package/mac.py stage packages
+mkdir app && ditto -x -k packages/*.zip app
+refs=(); [[ -d references ]] && refs=("$here/references")
+python3 engine/package_check.py app/Automusic.app/Contents/MacOS/window ${refs[@]+"${refs[@]}"}
+MAKE
+chmod +x "$out/make"
+find "$out" -name __pycache__ -prune -exec rm -r {} +
+du -sh "$out"

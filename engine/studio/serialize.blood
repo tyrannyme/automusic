@@ -1,0 +1,90 @@
+namespace studio
+
+fn extras(c: std.json.Cursor, known: [str]) -> Map<str,std.json.Value> fails { std.json.Bad } {
+    let fields = c
+    let extra = Map.new<str,std.json.Value>()
+    while fields.next_field()? is .Some(field) {
+        let skip = for key in known { if field.key_eq(key) { break true } } else { false }
+        if !skip {
+            let name = field.key_str()?
+            extra.insert(move name,field.value.decode<std.json.Value>()?)
+        }
+    }
+    extra
+}
+
+fn write_extra(mut w: std.json.Writer, fields: Map<str,std.json.Value>) {
+    for key in fields.keys_view() {
+        if fields.get_view(key) is .Some(v) { w.field(key,v) }
+    }
+}
+
+fn event_rows(mut w: std.json.Writer, name: str, rows: [Vec<f64>]) {
+    w.key(name)
+    w.begin_array()
+    for row in rows {
+        w.begin_array()
+        w.f64(row[0])
+        for i in 1..row.len() { w.i64(row[i].to_i64()) }
+        w.end_array()
+    }
+    w.end_array()
+}
+
+pub fn write_piece(p: Piece) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("format",p.format)
+    w.field_str("title",p.title)
+    w.field("tempo",p.tempo)
+    event_rows(mut w,"meter",p.meter)
+    w.key("sections")
+    w.begin_array()
+    for mark in p.sections { w.begin_array(); w.f64(mark.beat); w.str(mark.label); w.end_array() }
+    w.end_array()
+    w.field_f64("length",p.length)
+    w.field_f64("speed",p.speed)
+    w.field_str("mix",p.mix)
+    w.field_f64("room",p.room)
+    w.field("reverb",p.reverb)
+    w.field("ride",p.ride)
+    w.field_f64("master",p.master)
+    w.field_bool("compressor",p.compressor)
+    w.field_f64("drive",p.drive)
+    w.field_u64("ppq",p.ppq)
+    write_extra(mut w,p.extra)
+    w.key("parts")
+    w.begin_array()
+    for part in p.parts {
+        w.begin_object()
+        w.field_str("instrument",part.instrument)
+        w.field_str("name",part.name)
+        w.field_f64("gain",part.gain)
+        w.field_f64("pan",part.pan)
+        w.field_bool("solo",part.solo)
+        w.field_bool("mute",part.mute)
+        w.field("ride",part.ride)
+        event_rows(mut w,"cc",part.cc)
+        event_rows(mut w,"bend",part.bend)
+        if part.take!=1 || part.options.contains("take") { w.field_u64("take",part.take) }
+        if part.cabinet!="" || part.options.contains("cabinet") { w.field_str("cabinet",part.cabinet) }
+        if part.width!=0.6 || part.options.contains("width") { w.field_f64("width",part.width) }
+        if part.left_hand || part.options.contains("left_hand") { w.field_bool("left_hand",part.left_hand) }
+        if part.amp_gain!=0.0 || part.options.contains("amp_gain") { w.field_f64("amp_gain",part.amp_gain) }
+        write_extra(mut w,part.extra)
+        w.key("notes")
+        w.begin_array()
+        for i in 0..part.notes.len() {
+            let n = part.notes[i]
+            w.begin_array()
+            w.f64(n[0]); w.u64(n[1].to_u64()); w.f64(n[2]); w.u64(n[3].to_u64())
+            if i<part.techniques.len() && part.techniques[i]!="" { w.str(part.techniques[i]) }
+            w.end_array()
+        }
+        w.end_array()
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    std.json.Writer.finish(move w)
+}

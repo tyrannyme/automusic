@@ -1,0 +1,76 @@
+namespace window
+
+struct Partial { bin: u64, weight: f64 }
+
+// Four harmonics per note. Where several voices share a bin, divide its
+// energy according to the score before normalising each note separately.
+fn partials(e: Thread,gain: f64) -> Vec<Partial> {
+    let fundamental = 440.0*std.f64.pow(2.0,(e.key-69.0)/12.0)*2048.0/12000.0
+    let velocity = std.f64.pow(e.strength,1.0/1.7)*65.0/64.0
+    let power = velocity*velocity*std.f64.pow(10.0,gain/10.0)
+    let bins: Vec<Partial> = []
+    for h in 1u64..5 {
+        let k = fundamental*h.to_f64()
+        for j in (k-1.0).max(1.0).to_u64()..std.num.min(1024u64,std.f64.ceil(k).to_u64()+2) {
+            let d = j.to_f64()-k
+            bins.push(Partial { bin:j,weight:std.f64.exp(-d*d)*power/h.to_f64() })
+        }
+    }
+    move bins
+}
+
+fn Player.analyse(mut t: Player,signal: [f32]) needs { studio.Fourier } {
+    // Needle light tracks 20 ms windows of the 12 kHz mix.
+    t.light = []
+    for i in 0..(signal.len()+239)/240 {
+        let sum = 0.0f64
+        for j in i*240..std.num.min(signal.len(),i*240+240) {
+            let x = signal[j].to_f64()
+            sum += x*x
+        }
+        t.light.push(((765.0*(sum/240.0).sqrt()).round_ties_even()/180.0).to_f32())
+    }
+    let frames: Vec<Vec<u64>> = []
+    for j in 0..(signal.len()+499)/500+1 { frames.push([]) }
+    let bins: Vec<Vec<Partial>> = []
+    for i in 0..t.threads.len() {
+        let e = t.threads[i]
+        bins.push(partials(e,t.p.parts[e.part].gain))
+        let start = (studio.seconds(t.p,e.start)*24.0).to_u64()
+        let end = std.f64.ceil(studio.seconds(t.p,e.start+e.length)*24.0).to_u64()+1
+        for j in start..std.num.min(end,frames.len()) { frames[j].push(i) }
+        t.threads[i].first = start
+    }
+    let win = Vec.filled(2048,0.0f64)
+    for i in 0..win.len() { win[i] = 0.5-0.5*(std.f64.PI*i.to_f64()/1024.0).cos() }
+    let block = Vec.filled(2048,0.0f64)
+    let power = Vec.filled(1024,0.0f64)
+    for j in 0..frames.len() {
+        if frames[j].is_empty() { continue }
+        for i in 0..block.len() {
+            let k = j*500+i
+            block[i] = if k>=1024 && k-1024<signal.len() { signal[k-1024].to_f64()*win[i] } else { 0.0 }
+        }
+        assert studio.Fourier.transform64(mut block,true)
+        for i in 0..power.len() { power[i] = 0.06 }
+        for i in frames[j] { for b in bins[i] { power[b.bin] += b.weight } }
+        for i in frames[j] {
+            let energy = 0.0f64
+            for b in bins[i] {
+                let x = block[2*b.bin-1]; let y = block[2*b.bin]
+                energy += b.weight/power[b.bin]*(x*x+y*y)
+            }
+            t.threads[i].envelope.push(energy.sqrt())
+        }
+    }
+    for i in 0..t.threads.len() {
+        let raw = t.threads[i].envelope.clone()
+        let peak = 1.0f64
+        for x in raw { peak = peak.max(x) }
+        for j in 0..raw.len() {
+            let a = if j==0 { raw[j] } else { raw[j-1] }
+            let b = raw[std.num.min(j+1,raw.len()-1)]
+            t.threads[i].envelope[j] = std.f64.round(255.0*((a+2.0*raw[j]+b)/(4.0*peak)).sqrt())/255.0
+        }
+    }
+}

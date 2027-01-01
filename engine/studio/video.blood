@@ -1,0 +1,75 @@
+namespace studio
+
+// The one that came with Automusic.
+pub fn ffmpeg() -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    if std.sys.Env.var("AUTOMUSIC_FFMPEG") is .Some(path) { return path.clone() }
+    let path = join(program_folder()?,if std.os.windows() { "ffmpeg.exe" } else { "ffmpeg" })
+    if try { std.sys.Fs.stat(path)?.kind==.File } catch { _ => false } { return path }
+    fail Problem { message:"The encoder that came with Automusic is missing. Install Automusic again." }
+}
+// A mix cannot stop halfway. Until the encoder starts there is nothing on
+// disk to clean, so whoever claims the job first decides: the caller ends the
+// process, or the process goes on and checks for the cancel file itself.
+pub fn claim_video(folder:str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.close(std.sys.Fs.open("$folder/claim",.CreateNew)?)?; true } catch { _ => false }
+}
+pub fn video_cancelled(folder:str) -> bool needs { std.sys.Fs } {
+    folder!="" && (try { std.sys.Fs.stat("$folder/cancel")?.kind==.File } catch { _ => false })
+}
+pub fn video_process(exe:str,path:str,output:str,large:bool,progress:str,source:str,from:f64 = 0.0,to:f64 = 0.0) -> str
+    needs { std.sys.Process,std.sys.Fs } fails { Problem } {
+    let cmd = std.sys.command(exe)
+    cmd.args = ["--video",path.clone(),output.clone(),if large { "4k" } else { "1080p" },progress.clone(),source.clone()]
+    if to>from { cmd.args.push("$from"); cmd.args.push("$to") }
+    cmd.timeout_ns = 86400000000000
+    let child = try { std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped())? } catch {
+        _ => fail Problem { message:"Could not start the video renderer." }
+    }
+    child.close_stdin()
+    let asked = false
+    loop {
+        let done = try { child.wait_within(40000000)? } catch { _ => { std.sys.IoChild.abort(move child); fail Problem { message:"Video export stopped." } } }
+        if done is .Some(_) { break }
+        if !asked && video_cancelled(progress) {
+            asked = true
+            if claim_video(progress) { std.sys.IoChild.abort(move child); fail Problem { message:"Video export cancelled." } }
+        }
+    }
+    let result = try { std.sys.IoChild.close(move child)? } catch { _ => fail Problem { message:"Video export stopped." } }
+    if !(result.status is .Code(0)) { fail Problem { message:if result.stderr=="" { "Video export stopped." } else { result.stderr.trim().clone() } } }
+    if result.stdout=="" { fail Problem { message:"The video renderer returned no result." } }
+    result.stdout
+}
+fn video_command(args:[str]) -> str needs { std.sys.Process,std.sys.Env,std.sys.Fs,std.sys.Clock,std.sys.Stdio,auto.fetch.Web } fails { Problem } {
+    let wrong = Problem { message:"Use video PIECE NEW.mp4 [--4k] [--start S] [--end S]." }
+    if args.len()<3 { fail wrong.clone() }
+    let large = false; let from = 0.0f64; let to = 0.0f64; let at = 3u64
+    while at<args.len() {
+        if args[at]=="--4k" { large = true; at += 1; continue }
+        if at+1>=args.len() || (args[at]!="--start" && args[at]!="--end") { fail wrong.clone() }
+        let time = time_arg(args[at+1])?
+        if args[at]=="--start" { from = time } else { to = time }
+        at += 2
+    }
+    if from!=0.0 || to!=0.0 {
+        let p = score_file(args[1])?; let end = seconds(p,p.length)
+        if to==0.0 { to = end+3.0 }
+        if from<0.0 || to>end+3.0 || to-from<0.5 { fail Problem { message:"Choose a start and end inside the piece, at least half a second apart." } }
+    }
+    let exe = try { std.sys.Process.self_path()? } catch { _ => fail Problem { message:"Cannot locate Automusic." } }
+    bring(missing(score_file(args[1])?)?)?
+    video_process(exe,args[1],args[2],large,"",args[1],from,to)?
+}
+
+// Bump the renderer revision when the signal path or its defaults change.
+// Pack hashes cover recording revisions even when instrument names stay put.
+pub fn sound_revision() -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } {
+    try {
+        let root = data_path()?
+        let table = std.sys.Env.var("AUTOMUSIC_CATALOG") ?? "${bundled_data()?}/catalog.json"
+        let packs = digest(std.sys.Fs.read("$root/packs.json")?)
+        let library = digest(std.sys.Fs.read("$root/library.zip")?)
+        let instruments = digest(std.sys.Fs.read(table)?)
+        "mix-1-$packs-$library-$instruments"
+    } catch { _ => "" }
+}

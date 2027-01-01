@@ -1,0 +1,46 @@
+namespace studio
+
+// Reviews live alongside a score. Each writer creates one new revision, so
+// two listeners can never overwrite each other or the score. Part 0 means all.
+@derive(std.Json,Copy,Eq)
+pub struct Focus { part:u64,beat:f64,key:u64 }
+@derive(std.Json)
+pub struct Remark {
+    text: str, start: f64, end: f64, part: u64, whole: bool, take: str, reply: str = ""
+    attempt: u64 = 0, decision: str = "", key: u64 = 128
+    targets:Vec<Focus> = [], parts:Vec<u64> = []
+}
+@derive(std.Json)
+pub struct Review {
+    project:str = ""
+    revision: u64 = 0, remarks: Vec<Remark> = [], approved: bool = false, version: str = ""
+}
+pub fn version(p: Piece) -> str {
+    digest(std.bytes.Bytes.into_vec(std.text.into_bytes(write_piece(p))))
+}
+pub fn review(path: str, stamp: str, previous: Review) -> Review needs { std.sys.Fs } fails { Problem } {
+    let r = previous.clone()
+    loop {
+        let next = r.revision+1
+        let file = "$path.review.$next"
+        if !(try { std.sys.Fs.stat(file)?.kind==.File } catch { _ => false }) { break }
+        r = std.json.decode<Review>(read_text(file)?) ?? fail Problem { message:"Cannot read $file. Check the review and retry." }
+        if r.revision!=next { fail Problem { message:"The review number in $file must be $next." } }
+    }
+    if stamp!="" && r.version!=stamp { r.approved = false }
+    move r
+}
+pub fn post(path: str, stamp: str, r: Review) -> Review needs { std.sys.Fs } fails { Problem } {
+    let next = r.clone()
+    next.revision += 1; next.version = stamp.clone()
+    save_text("$path.review.${next.revision}",std.json.encode(next))?
+    move next
+}
+fn reply(path: str, number: str, words: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let saved = review(path,"",Review {})?
+    let n = std.num.parse_u64(number) ?? 0
+    if n==0 || n>saved.remarks.len() || words.trim()=="" { fail Problem { message:"Use reply PIECE NUMBER TEXT. Run show to find a remark." } }
+    if saved.remarks[n-1].decision=="working" { saved.remarks[n-1].decision = "" }
+    saved.remarks[n-1].reply = words.clone()
+    std.json.encode(post(path,saved.version,saved)?)
+}

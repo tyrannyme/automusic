@@ -1,0 +1,108 @@
+namespace studio
+
+fn field_changes(mut w: std.json.Writer, a: std.json.Value, b: std.json.Value, skip: str) -> bool {
+    let changed = false
+    for obj in [a.clone(),b.clone()] {
+        if obj is .Object { keys,.. } {
+            for i in 0..keys.len() {
+                let key = keys[i]
+                if key==skip { continue }
+                let before = a.get(key) ?? std.json.Value.Null
+                let after = b.get(key) ?? std.json.Value.Null
+                if before==after || (obj==b && a.get_view(key) is .Some(_)) { continue }
+                w.key(key); w.begin_array(); w.value(before); w.value(after); w.end_array()
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+struct NoteChanges { count: u64 = 0, first: Vec<str> = [] }
+fn NoteChanges.add(mut changes: NoteChanges, line: str) {
+    changes.count += 1
+    if changes.first.len()<20 { changes.first.push(line.clone()) }
+}
+
+fn note_text(n: [f64]) -> str { "${pitch_name(n[1].to_u64())} at beat ${display(n[0])}" }
+
+fn changes_for_notes(mut w: std.json.Writer, a: Part, b: Part) -> bool {
+    let left = note_order(a)
+    let right = note_order(b)
+    let i = 0u64
+    let j = 0u64
+    let changes = [NoteChanges {},NoteChanges {},NoteChanges {}]
+    while i<left.len() || j<right.len() {
+        let x = if i<left.len() { a.notes[left[i]][0] } else { 1.0e30 }
+        let y = if j<right.len() { b.notes[right[j]][0] } else { 1.0e30 }
+        if x<y || (x==y && a.notes[left[i]][1]<b.notes[right[j]][1]) {
+            changes[0].add(note_text(a.notes[left[i]])); i += 1; continue
+        }
+        if y<x || b.notes[right[j]][1]<a.notes[left[i]][1] {
+            changes[1].add(note_text(b.notes[right[j]])); j += 1; continue
+        }
+        let old = a.notes[left[i]]
+        let new = b.notes[right[j]]
+        let parts: Vec<str> = []
+        if old[2]!=new[2] { parts.push("length ${display(old[2])} to ${display(new[2])}") }
+        if old[3]!=new[3] { parts.push("velocity ${display(old[3])} to ${display(new[3])}") }
+        let prev = a.techniques[left[i]]
+        let next = b.techniques[right[j]]
+        if prev!=next {
+            let before = if prev=="" { "None" } else { prev }
+            let after = if next=="" { "None" } else { next }
+            parts.push("technique $before to $after")
+        }
+        if !parts.is_empty() { changes[2].add("${note_text(old)}: ${std.text.join(parts,", ")}") }
+        i += 1; j += 1
+    }
+    let keys = ["notes_removed","notes_added","notes_changed"]
+    let any = false
+    for k in 0u64..3 {
+        if changes[k].count==0 { continue }
+        any = true
+        w.key(keys[k]); w.begin_object(); w.field_u64("count",changes[k].count); w.field("first",changes[k].first); w.end_object()
+    }
+    any
+}
+
+fn part_names(p: Piece) -> Map<str,u64> {
+    let names = Map.new<str,u64>()
+    for i in 0..p.parts.len() { names.insert(p.parts[i].name.clone(),i) }
+    names
+}
+
+fn differences(mut w: std.json.Writer, a: Piece, b: Piece) fails { Problem } {
+    let x = std.json.Value.parse(write_piece(a)) ?? fail Problem { message:"Invalid first piece." }
+    let y = std.json.Value.parse(write_piece(b)) ?? fail Problem { message:"Invalid second piece." }
+    let old = part_names(a)
+    let new = part_names(b)
+    let names = old.len()==a.parts.len() && new.len()==b.parts.len()
+    w.begin_object()
+    field_changes(mut w,x,y,"parts")
+    let any = false
+    if x.get_view("parts") is .Some(.List { items:before }) && y.get_view("parts") is .Some(.List { items:after }) {
+        for i in 0..a.parts.len() {
+            let name = a.parts[i].name
+            if (names && new.contains(name)) || (!names && i<b.parts.len()) { continue }
+            if !any { w.key("parts"); w.begin_array(); any = true }
+            w.begin_object(); w.field_u64("part",i+1); w.field_str("name",name); w.field_bool("removed",true); w.end_object()
+        }
+        for j in 0..b.parts.len() {
+            let name = b.parts[j].name
+            let i = if names { old.get(name) ?? a.parts.len() } else { j }
+            let row = std.json.Writer.new()
+            row.begin_object(); row.field_u64("part",j+1); row.field_str("name",name)
+            if i>=a.parts.len() { row.field_bool("added",true) }
+            else {
+                let changed = field_changes(mut row,before[i],after[j],"notes")
+                if !changes_for_notes(mut row,a.parts[i],b.parts[j]) && !changed { continue }
+            }
+            row.end_object()
+            if !any { w.key("parts"); w.begin_array(); any = true }
+            try { w.raw(std.json.Writer.finish(move row))? } catch { _ => fail Problem { message:"Invalid comparison." } }
+        }
+    }
+    if any { w.end_array() }
+    w.end_object()
+}

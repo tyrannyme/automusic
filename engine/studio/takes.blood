@@ -1,0 +1,204 @@
+namespace studio
+
+fn slug(title: str) -> str {
+    let name = std.bytes.Bytes.new()
+    let gap = false
+    for i in 0..title.len() {
+        let b = title.byte(i)
+        if b>=128 || word_char(b) {
+            if name.len()==0 && b==95 { continue }
+            if gap && name.len()>0 && name.len()<39 { name.push_byte(45) }
+            gap = false
+            if name.len()>=40 && b<128 { break }
+            name.push_byte(std.text.ascii_lower(b))
+        } else { gap = true }
+    }
+    while name.len()>0 && name.byte(name.len()-1)==95 { name.resize(name.len()-1,0) }
+    if name.is_empty() { "take" } else { std.bytes.Bytes.into_str_lossy(move name) }
+}
+
+fn files(path: str) -> Vec<str> needs { std.sys.Fs } fails { Problem } {
+    let entries = try { std.sys.Fs.list(path)? } catch { _ => fail Problem { message:"Cannot list $path." } }
+    let names: Vec<str> = []
+    for e in entries { names.push(e.name.clone()) }
+    names.sort()
+    names
+}
+
+fn new_folder(title: str, out: str) -> str needs { std.sys.Fs } fails { Problem } {
+    try {
+        if out!="" {
+            let above = parent(out) ?? ""
+            if above!="" { std.sys.Fs.make_dir_all(above)? }
+            std.sys.Fs.create_dir(out)?
+            return absolute(out)?
+        }
+        std.sys.Fs.make_dir_all("takes")?
+        let label = slug(title)
+        loop {
+            let n = 1u64
+            for name in files("takes")? {
+                let i = 0u64
+                while i<name.len() && std.text.is_ascii_digit(name.byte(i)) { i += 1 }
+                let prior = std.num.parse_u64(name[..i]) ?? 0u64
+                if prior<9999999999999999999 { n = std.num.max(n,prior+1) }
+            }
+            let number = if n<10 { "00$n" } else if n<100 { "0$n" } else { "$n" }
+            let path = "takes/$number-$label"
+            let made = try { std.sys.Fs.create_dir(path)?; true }
+                catch { std.sys.IoError { kind:.Exists,.. } => false, _ => ? }
+            if made { return absolute(path)? }
+        }
+    } catch {
+        std.sys.IoError { path,.. } => fail Problem { message:"Cannot create $path. Choose a new writable folder with --out." },
+        _ => ?
+    }
+}
+
+fn discard_folder(path: str) needs { std.sys.Stdio, std.sys.Fs } {
+    try { std.sys.Fs.remove_tree(path)? }
+    catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not remove incomplete take $path.") }
+}
+
+fn mp3(base: str, title: str) needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process } {
+    let cmd = std.sys.command(try { ffmpeg()? } catch { Problem { message } => { std.sys.Stdio.eprintln("No MP3. $message"); return } })
+    cmd.args = ["-nostdin","-n","-loglevel","error","-i","$base.wav","-map_metadata","-1","-metadata","title=$title",
+        "-b:a","320k","$base.mp3"]
+    cmd.timeout_ns = 180000000000
+    try { std.sys.Process.run(cmd)?; return }
+    catch {
+        std.sys.Nonzero { output } => std.sys.Stdio.eprintln("No MP3. ${output.stderr}"),
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("No MP3. Check ffmpeg and the output folder.")
+    }
+    if std.sys.Fs.exists("$base.mp3") ?? false {
+        try { std.sys.Fs.remove("$base.mp3")? }
+        catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not remove incomplete $base.mp3.") }
+    }
+}
+
+fn settings(mut w: std.json.Writer, a: Args) fails { Problem } {
+    w.begin_object()
+    w.field_f64("speed",decimal(a.get("speed","1"))?)
+    if a.mix.start!=0.0 { w.field_f64("start",a.mix.start) }
+    if a.mix.end is .Some(end) { w.field_f64("end",end) }
+    if a.mix.lufs is .Some(target) { w.field_f64("lufs",target) }
+    if a.values.contains("room") && decimal(a.get("room"))?!=0.0 { w.field_f64("room",decimal(a.get("room"))?) }
+    for key in ["mono","loop","stems"] { if a.values.contains(key) { w.field_bool(key,true) } }
+    for key in ["name","mix","reverb"] { if a.values.contains(key) { w.field_str(key,a.get(key)) } }
+    for key in a.many.keys_view() {
+        w.key(key); w.begin_array()
+        for value in a.items(key) {
+            if key=="solo" || key=="mute" { w.u64(argument(value)?) } else { w.str(value) }
+        }
+        w.end_array()
+    }
+    w.end_object()
+}
+
+fn per_second(y: [f32], channels: u64) -> Vec<f64> {
+    let width = 48000*channels
+    let levels: Vec<f64> = []
+    let squared = Vec.filled(width,0.0f32)
+    for k in 0..y.len()/width {
+        for j in 0..width { let x = y[k*width+j]; squared[j] = x*x }
+        let sum = 0.0f32
+        let first = 0u64
+        while first<width {
+            let end = std.num.min(first+8192,width)
+            sum += pairwise(squared[first..end])
+            first = end
+        }
+        levels.push(rounded(10.0*((sum/width.to_f32()).to_f64()+1.0e-12).log10(),1))
+    }
+    levels
+}
+
+fn make_take(path: str, p: Piece, c: Catalog, a: Args, m: Mix, move alerts: Vec<str>)
+    -> str needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let source = a.files[0]
+    let packs = needed(c,p)?
+    save_text("$path/piece.json","${write_piece(p)}\n")?
+    if std.text.ascii_lower_str(source).ends_with(".ts") { save_text("$path/piece.ts",working_text(source,c)?)? }
+    if std.text.ascii_lower_str(source).ends_with(".py") { save_new("$path/piece.py",read_bytes(source)?)? }
+    write_mix(path,m,a.mix.looping)?
+    let score = try { midi(p,c)? } catch { Problem { message } => {
+        alerts.push("This take has no score.mid. $message")
+        Vec.new<u8>()
+    } }
+    if !score.is_empty() { save_new("$path/score.mid",score)? }
+    mp3("$path/mix",p.title)
+    let level = rounded(loudness(m.audio,m.channels),2)
+    let top = rounded(20.0*peak(m.audio,m.channels).log10(),2)
+    let file_seconds = (m.audio.len()/m.channels).to_f64()/RATE
+    let ending = if a.mix.looping { "The decay wraps into the beginning of the loop." }
+        else if a.mix.end is .Some(_) { "The file stops at the requested end, without an extra tail." }
+        else { "The file includes three seconds after the score for the sound to die away." }
+    let difference = 0.0f64
+    if !m.stems.is_empty() {
+        for i in 0..m.audio.len() {
+            let sum = 0.0f64
+            for stem in m.stems { sum += stem.audio[i].to_f64() }
+            let x = m.audio[i].to_f64()
+            let written = if a.mix.looping { x } else { ((x*2147483648.0).round_ties_even()/256.0).floor()/8388608.0 }
+            difference = difference.max((sum-written).abs())
+        }
+    }
+    let filename = file_name(source) ?? source.clone()
+    for full in [true,false] {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("title",p.title)
+        w.field_str("source",filename)
+        w.field_str("automusic",VERSION)
+        w.field_f64("start_seconds",a.mix.start)
+        w.field_f64("duration",file_seconds)
+        w.field_f64("score_seconds",seconds(p,p.length))
+        w.field_f64("file_seconds",file_seconds)
+        w.field_str("ending",ending)
+        w.field_f64("lufs",level); w.field_f64("peak_dbtp",top)
+        w.key("stems"); w.begin_array()
+        for item in m.stems { w.str(item.name) }
+        w.end_array()
+        if m.held_back { w.field_str("note","Peaks kept the mix below ${display(m.target)} LUFS.") }
+        if !m.stems.is_empty() {
+            w.field_f64("stems_off_by",m.stems_off_by.to_f64())
+            w.field_f64("wav_sum_peak_difference",difference)
+            w.field_bool("wav_sum_exact",difference==0.0)
+            let result = if difference==0.0 { "They recreate mix.wav exactly." }
+                else { "They differ from mix.wav by up to $difference of full scale." }
+            w.field_str("recombine","Add every part and room.wav once at unchanged levels. The room file contains the shared reverb and can be silent. $result Editable automation stays in the score.")
+        }
+        if full {
+            w.key("settings"); settings(mut w,a)?
+            w.field("rms_db_by_second",per_second(m.audio,m.channels))
+            w.field("warnings",alerts)
+            w.key("packs"); w.begin_object()
+            for pack in packs { w.field_str(pack.name,pack.sha256) }
+            w.end_object()
+            w.key("files"); w.begin_object()
+            for file in files(path)? { w.field_str(file,digest(read_bytes("$path/$file")?)) }
+            w.end_object()
+        } else {
+            w.field_str("take",path); w.field_u64("warning_count",alerts.len())
+            show_warnings(mut w,alerts)
+            w.field("files",files(path)?)
+        }
+        w.end_object()
+        let report = std.json.Writer.finish(move w)
+        if !full { return report }
+        save_text("$path/take.json","$report\n")?
+    }
+    fail Problem { message:"No report." }
+}
+
+fn take(p: Piece, c: Catalog, a: Args) -> str
+    needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra,std.sys.Clock,auto.fetch.Web } fails { Problem } {
+    let alerts = warnings(p,c)?
+    window(p,a.mix)?
+    gather(c,p)?
+    let lib = prepare(p,banks(c,p)?)?
+    let mix = mixdown(p,lib,a.mix)?
+    let path = new_folder(a.get("name",p.title),a.get("out"))?
+    try { make_take(path,p,c,a,mix,move alerts)? }
+    catch { Problem { message } => { discard_folder(path); fail Problem { message:message.clone() } } }
+}

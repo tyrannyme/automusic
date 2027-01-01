@@ -1,0 +1,123 @@
+namespace window
+
+// Keep the numbers handed to open menus stable across background scans.
+struct SongPress { key:u64, x:f32, y:f32, seek:bool = false }
+struct Groups {
+    press:Option<SongPress> = .None
+    names:Vec<str> = [], paths:Vec<str> = [], chosen:Vec<u64> = []
+    pending:Option<auto.wall.Wish> = .None
+    current:str = "", due:u64 = 0
+    history:Vec<GroupChange> = [], back:bool = false
+}
+struct Membership { path:str, before:str, after:str }
+struct GroupChange { shared:Option<auto.projects.Undo> = .None, moved:Vec<Membership> = [] }
+fn number(mut keys:Vec<str>,key:str) -> u64 {
+    if (keys.find_index { s => s==key }) is .Some(n) { return n }
+    keys.push(key.clone())
+    keys.len()-1
+}
+fn Files.fill_groups(mut f:Files,book:auto.projects.Book) {
+    f.projects.all = []
+    f.projects.loose = 0
+    for project in book.list() {
+        let n = number(mut f.groups.names,project.id)
+        f.projects.all.push(auto.wall.Project { n,name:project.name.clone(),changed:project.made,elsewhere:project.id!=f.groups.current })
+    }
+    for row in mut f.list {
+        row.group = "No project"; row.project = .None
+        let choice = row.saved.project
+        if choice!="-" && book.infer(f.folder,choice) is .Some(p) {
+            let n = number(mut f.groups.names,p.id)
+            row.project = .Some(n); row.group = p.name.clone()
+            for project in mut f.projects.all {
+                if project.n!=n { continue }
+                project.elsewhere = false
+                project.count += 1
+                project.changed = std.num.max(project.changed,row.changed)
+                break
+            }
+        } else { f.projects.loose += 1 }
+    }
+}
+fn assign(path:str,expected:str,id:str) needs { std.sys.Fs } fails { studio.Problem } {
+    let r = studio.review(path,"",studio.Review {})?
+    if r.project!=expected { fail studio.Problem { message:"This piece changed projects. Check its new location and try again." } }
+    r.project = id.clone()
+    let stamp = r.version.clone()
+    let _ = studio.post(path,stamp,r)?
+}
+fn Files.arrange(mut f:Files,file:str,move wish:auto.wall.Wish,mut change:GroupChange)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } fails { auto.projects.Error,studio.Problem } {
+    let ids = f.groups.names
+    let selected:Vec<u64> = []
+    let target = "-"
+    match move wish {
+        .New { name,all } => {
+            let (p,undo) = auto.projects.set_with_undo(file,name,"","person")?
+            change.shared = .Some(move undo)
+            target = p.id.clone(); selected = move all
+            f.groups.current = target.clone()
+            f.projects.at = .In { n:number(mut f.groups.names,target) }
+        }
+        .Rename { n,name } => {
+            let (_,undo) = auto.projects.rename_with_undo(file,ids[n],name,"person")?
+            change.shared = .Some(move undo)
+        }
+        .Merge { from,into } => {
+            change.shared = .Some(auto.projects.merge(file,ids[from],ids[into])?)
+            f.projects.at = .In { n:into }
+        }
+        .Apart { n } => {
+            for row in f.list { if row.project==.Some(n) { selected.push(row.key) } }
+            f.groups.current = ""; f.projects.at = .All
+        }
+        .Move { all,to } => {
+            selected = move all
+            if to is .Some(n) { target = ids[n].clone() }
+        }
+        _ => return
+    }
+    for key in selected {
+        let i = f.list.find_index { row => row.key==key } ?? fail auto.projects.Error.Missing
+        let row = f.list[i]
+        if row.saved.project==target { continue }
+        assign(row.path,row.saved.project,target)?
+        change.moved.push(Membership { path:row.path.clone(),before:row.saved.project.clone(),after:target.clone() })
+        f.list[i].saved.project = target.clone()
+    }
+}
+fn Files.undo_group(mut f:Files,file:str) needs { std.sys.Fs } fails { auto.projects.Error,studio.Problem } {
+    let size = f.groups.history.len()
+    if size==0 { return }
+
+    while !f.groups.history[size-1].moved.is_empty() {
+        let item = f.groups.history[size-1].moved[f.groups.history[size-1].moved.len()-1]
+        assign(item.path,item.after,item.before)?
+        let _ = try f.groups.history[size-1].moved.pop()
+    }
+    if f.groups.history[size-1].shared is .Some(saved) { let _ = auto.projects.undo(file,saved)? }
+    let _ = try f.groups.history.pop()
+    f.projects.at = .All
+}
+fn Files.groups_tick(mut f:Files,mut k:auto.look.Look) -> bool
+    needs { std.sys.Fs,std.sys.Env,std.sys.Clock,std.sys.Random } {
+    if f.groups.pending is .None && !f.groups.back && f.groups.due>k.now { return false }
+    let file = auto.projects.path()
+    f.groups.due = k.now+1000000000
+    let change = GroupChange {}
+    try {
+        if f.groups.back {
+            f.groups.back = false; f.refresh = true
+            f.undo_group(file)?
+        } else if std.mem.replace(mut f.groups.pending,.None) is .Some(wish) {
+            f.refresh = true
+            f.arrange(file,move wish,mut change)?
+        }
+        f.fill_groups(auto.projects.read(file)?)
+    } catch {
+        studio.Problem { message } => k.keep(message)
+        _ => k.keep("Could not update the projects. Check the project file and try again.")
+    }
+    if change.shared is .Some(_) || !change.moved.is_empty() { f.groups.history.push(move change) }
+    true
+}

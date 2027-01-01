@@ -1,0 +1,24 @@
+#!/bin/bash
+# Build only the shared XZ decoder for the neural pack.
+set -euo pipefail
+ext=so
+if [[ $(uname -s) == Darwin ]]; then ext=dylib; fi
+cd build
+fetch() {
+    if ! test -f "$1"; then
+        curl --max-time 90 -fLsS "$3" -o "$1.tmp"
+        mv "$1.tmp" "$1"
+    fi
+    echo "$2  $1" | shasum -a 256 --check
+}
+fetch xz-5.8.2.tar.xz 890966ec3f5d5cc151077879e157c0593500a522f413ac50ba26d22a9a145214 \
+    https://github.com/tukaani-project/xz/releases/download/v5.8.2/xz-5.8.2.tar.xz
+tar xf xz-5.8.2.tar.xz
+if [[ ${1:-} == windows ]]; then exit 0; fi
+cmake -S xz-5.8.2 -B xz-build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DXZ_NLS=OFF
+cmake --build xz-build --target liblzma --parallel "${BLOOD_JOBS:-4}"
+cp xz-build/liblzma.$ext liblzma.$ext.tmp
+mv liblzma.$ext.tmp liblzma.$ext
+cp xz-5.8.2/COPYING lzma-COPYING
+cp xz-5.8.2/COPYING.0BSD lzma-0BSD
+cp xz-5.8.2/AUTHORS lzma-AUTHORS

@@ -1,0 +1,74 @@
+namespace studio
+
+// Each operation accepts the same arguments as the command line, already
+// split into strings. No shell, command concatenation or second parser.
+struct Operation { name: str, usage: str, about: str }
+fn operations() -> Vec<Operation> {
+    [
+        Operation { name:"guide",usage:"[list|TOPIC]",about:"Call guide with no arguments for a complete two-bar example." },
+        Operation { name:"create",usage:"NEW.ts SOURCE | NEW.json JSON",about:"Save a validated TypeScript song. Pass source as one string. Run guide writing for a complete song." },
+        Operation { name:"convert",usage:"SCORE NEW.ts",about:"Convert a trusted .py or JSON score to editable TypeScript. Runs the original script." },
+        Operation { name:"list",usage:"[WORD] [--limit N] [--offset N]",about:"Find short instrument names by family or part of a name." },
+        Operation { name:"wait",usage:"SONG_OR_FOLDER NEW_DIR",about:"Wait for an unanswered remark on a song or in a folder. Return note locations and the passage with and without its part. Edit the returned draft, then use answer." },
+        Operation { name:"answer",usage:"SONG NUMBER DRAFT NEW_DIR TEXT [EXPLANATION]",about:"Compare a draft, publish matched before and after clips and reply. Changes outside the remark require an explanation." },
+        Operation { name:"reply",usage:"PIECE NUMBER TEXT",about:"Reply to a listener remark from show. Only the listener approves a score." },
+        Operation { name:"show",usage:"PIECE [--start S] [--end S]",about:"Inspect the score and notes in a time range in seconds." },
+        Operation { name:"check",usage:"PIECE",about:"Validate a piece and report warnings without rendering." },
+        Operation { name:"instruments",usage:"[NAME]",about:"Describe one instrument. Omit NAME for the full catalog. Use list for a short search." },
+        Operation { name:"samples",usage:"[list|fetch] [PACK ...]",about:"List local recordings or fetch verified packs." },
+        Operation { name:"inspect",usage:"PIECE [--start S] [--end S]",about:"Show duration, warnings, parts, sections and sounding notes." },
+        Operation { name:"change",usage:"PIECE --at S [--part N] [--note PITCH] [--pitch PITCH] [--velocity V] [--length BEATS] [--move BEATS] [--remove] [--out NEW.json]",about:"Locate a script note by source line, bar and phrase row at --at seconds. JSON changes require --out NEW.json." },
+        Operation { name:"render",usage:"PIECE [--out NEW_DIR] [--name NAME] [--start S] [--end S] [--stems] [--loop] [--mono] [--lufs DB] [--mix natural|rock] [--room N] [--reverb NAME] [--speed N] [--instrument N=NAME] [--gain N=DB] [--pan N=P] [--ride N=S:DB,S:DB] [--solo N] [--mute N]",about:"Write mix.wav to a fresh folder. Full renders add 3 seconds for tails. Part numbers start at one." },
+        Operation { name:"audition",usage:"[INSTRUMENT|PIECE] [--part N] [--try NAME ...] [--start S] [--end S] [--out NEW_DIR]",about:"Render the same phrase or passage with different instruments at matched loudness." },
+        Operation { name:"compare",usage:"TAKE TAKE [--start S] [--end S] [--out NEW_DIR]",about:"Compare two takes with matched audio and score differences." },
+        Operation { name:"video",usage:"PIECE NEW.mp4 [--4k] [--start S] [--end S]",about:"Export the lights and mix as a 60 fps MP4, at 1080p or 4K. Times in seconds choose a passage." },
+        Operation { name:"midi",usage:"PIECE NEW.mid | INPUT.mid NEW.json",about:"Import or export MIDI." },
+        Operation { name:"edit",usage:"PIECE [--start S] [--end S]",about:"Return a headless waveform and play position for an editor." }
+    ]
+}
+
+fn help(name: str) -> str fails { Problem } {
+    let text = ""
+    for op in operations() {
+        if name!="" && name!=op.name { continue }
+        text.push("automusic ${op.name} ${op.usage}\n  ${op.about}\n")
+    }
+    if name=="" { text.push("automusic [PIECE]\n  Open the window, with a piece in it.\nautomusic mcp\n  Serve the same operations over MCP on stdin and stdout.\n") }
+    if text=="" { fail Problem { message:"Unknown command $name. Run --help." } }
+    text
+}
+
+@derive(std.Json)
+struct ToolInput { args: Vec<str> = [] }
+
+fn ambiguous(name: str,response: str) -> bool {
+    name=="change" && response.starts_with("{\"changed\":false,\"matches\":")
+}
+
+fn tool_result(call: mcp.Tool.Call) -> mcp.Tool.Result
+    needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra,Notice,std.sys.Clock,auto.fetch.Web } {
+    let input = try { call.decode<ToolInput>()? } catch { std.json.Bad { .. } => return mcp.Tool.Result.error("Supply args as an array of strings.") }
+    let argv: Vec<str> = [call.name.clone()]
+    for s in input.args { argv.push(s.clone()) }
+    let response = try { command(argv)? } catch { Problem { message } => return mcp.Tool.Result.error(message.clone()) }
+    let value = try { std.json.Value.parse(response)? } catch { std.json.Bad { .. } => return mcp.Tool.Result.text(move response) }
+    let conflict = ambiguous(call.name,response)
+    let result = try { mcp.Tool.Result.structured(value)? } catch { mcp.Error { .. } => mcp.Tool.Result.text(move response) }
+    if conflict { result.status = .Error }
+    move result
+}
+
+fn serve() needs { std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra,Notice,std.sys.Clock,auto.fetch.Web }
+    fails { mcp.Error,mcp.stdio.Error } {
+    let tools: Vec<mcp.Tool> = []
+    for op in operations() {
+        let schema = mcp.Schema.parse("{\"type\":\"object\",\"properties\":{\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Command arguments in order. Omit the command name. Use one item per flag or value.\"}},\"additionalProperties\":false}")?
+        tools.push(mcp.Tool.new(op.name.clone(),"${op.about} Usage: ${op.name} ${op.usage}",move schema))
+    }
+    let catalog = mcp.Catalog.new(mcp.Catalog.Spec { tools:move tools })?
+    let session = mcp.Session.new(mcp.Session.Config.new("automusic",VERSION.clone()),move catalog)?
+    let runner = mcp.stdio.Runner.new()
+    while runner.next(mut session)? is .Some(event) {
+        if event is .CallTool { call } { session.reply_tool(call.id,tool_result(call)) }
+    }
+}

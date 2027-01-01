@@ -1,0 +1,160 @@
+namespace studio
+
+struct Version {
+    piece: Piece, file: str, audio: Vec<f32>, channels: u64 = 2, start: f64 = 0.0, level: f64 = 0.0
+}
+
+fn match_levels(mut versions: Vec<Version>) -> f64 fails { Problem } {
+    let common = -18.0f64
+    for v in mut versions {
+        if v.audio.len()<19200*v.channels { fail Problem { message:"Choose a longer passage." } }
+        v.level = loudness(v.audio,v.channels)
+        if !v.level.is_finite() { fail Problem { message:"That passage is silent. Choose another range." } }
+        common = common.min(v.level-1.5-20.0*peak(v.audio,v.channels).log10())
+    }
+    common
+}
+
+fn save_versions(path: str, c: Catalog, versions: [Version], common: f64, start: f64, end: f64, names: [str], alerts: [str])
+    -> str needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let comparing = names.len()==0
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("folder",path)
+    w.field_f64("start_seconds",start)
+    w.field_f64("lufs",rounded(common,2))
+    w.key("versions"); w.begin_array()
+    for i in 0..versions.len() {
+        let v = versions[i]
+        let name = v.file
+        let title = v.piece.title.clone()
+        save_new("$path/$name.wav",wave(v.audio,v.channels,24,db(common-v.level)))?
+        if comparing { w.str("$name.wav") }
+        else {
+            title.push(", ${names[i]}")
+            w.begin_object(); w.field_str("instrument",names[i]); w.field_str("file","$name.wav")
+            w.field_f64("duration",(v.audio.len()/v.channels).to_f64()/RATE); w.end_object()
+        }
+        mp3("$path/$name",title)
+    }
+    w.end_array()
+    if comparing {
+        w.field_f64("end_seconds",rounded(end,3))
+        w.key("different"); differences(mut w,versions[0].piece,versions[1].piece)?
+    } else { show_warnings(mut w,alerts) }
+    w.field("files",files(path)?)
+    w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+fn read_take(folder: str, index: u64) -> Version needs { std.sys.Fs,auto.formats.Reader } fails { Problem } {
+    let problem = Problem { message:"Choose a take folder with take.json, piece.json and mix.wav." }
+    let report = std.json.Value.parse(read_text("$folder/take.json")?) ?? fail problem.clone()
+    let at = try { report.get("start_seconds")?.as_f64() ?? fail problem.clone() } catch { _ => fail problem.clone() }
+    let score = read_piece(read_text("$folder/piece.json")?)?
+    let file = read_bytes("$folder/mix.wav")?
+    let info = auto.formats.probe(.Wav,file) ?? fail problem.clone()
+    if info.sample_rate!=48000 || info.channels<1 || info.channels>2 || info.frames>43200000 || at<0.0 { fail problem.clone() }
+    let samples = if info.channels==1 { auto.formats.waveform(.Wav,file,43200000) ?? fail problem.clone() }
+        else { let audio = auto.formats.stereo(.Wav,file,43200000) ?? fail problem.clone(); move audio.samples }
+    let name = file_name(absolute(folder)?) ?? fail problem.clone()
+    Version { piece:move score,file:"$index-$name",audio:move samples,channels:info.channels.to_u64(),start:at }
+}
+
+fn compare(mut c: Catalog, a: Args) -> str needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process,auto.formats.Reader } fails { Problem } {
+    if a.files.len()!=2 { fail Problem { message:"Use compare FIRST SECOND with two take folders." } }
+    let versions: Vec<Version> = [read_take(a.files[0],1)?,read_take(a.files[1],2)?]
+    let first = versions[0].start.max(versions[1].start)
+    let last = 1.0e20f64
+    for v in versions {
+        expand_score(mut c,v.piece)?
+        last = last.min(v.start+(v.audio.len()/v.channels).to_f64()/RATE)
+    }
+    let start = if a.values.contains("start") { a.mix.start } else { first }
+    let end = a.mix.end ?? last
+    if start<first || end-start<0.5 || end>last+0.01 { fail Problem { message:"Choose at least half a second between $first and $last seconds." } }
+    for v in mut versions {
+        let lo = frames(start-v.start)*v.channels
+        let hi = std.num.min(v.audio.len(),frames(end-v.start)*v.channels)
+        v.audio = v.audio[lo..hi].to_vec()
+    }
+    let common = match_levels(mut versions)?
+    let path = new_folder("compare ${versions[1].piece.title}",a.get("out"))?
+    try { save_versions(path,c,versions,common,start,end,[],[])? }
+    catch { Problem { message } => { discard_folder(path); fail Problem { message:message.clone() } } }
+}
+
+fn audition_phrase(inst: Instrument) -> Piece fails { Problem } {
+    let part = Part { name:inst.name.clone(),instrument:inst.name.clone() }
+    if inst.hits.len()>0 {
+        for key in inst.hits.keys_view() { part.notes.push([part.notes.len().to_f64(),argument(key)?.to_f64(),0.5,88.0]) }
+    } else if inst.bounds.is_empty() {
+        for i in 0u64..4 { part.notes.push([(i*2).to_f64(),60.0,1.5,(50+i*20).to_f64()]) }
+    } else {
+        let root = ((inst.bounds[0]+inst.bounds[1]).to_f64()/2.0-4.5).floor()
+        for step in [0.0f64,2.0,4.0,7.0,9.0,7.0,4.0,2.0] {
+            let i = part.notes.len().to_f64()
+            part.notes.push([i/2.0,root+step,0.5,60.0+i*4.0])
+        }
+        part.notes.push([4.0,root,3.0,84.0]); part.notes.push([7.0,root+7.0,1.0,50.0]); part.notes.push([8.0,root+4.0,3.0,66.0])
+    }
+    let length = 0.0f64
+    for n in part.notes { length = length.max(n[0]+n[2]); part.techniques.push("") }
+    Piece { title:inst.name.clone(),format:1,parts:[move part],tempo:[[0.0,625000.0]],length }
+}
+
+fn audition(mut c: Catalog, a: Args) -> str
+    needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra,std.sys.Clock,auto.fetch.Web } fails { Problem } {
+    if a.files.len()>1 { fail Problem { message:"Use audition [piece] --try INSTRUMENT." } }
+    let names = a.items("try")
+    let source = if a.files.is_empty() { "" } else { a.files[0].clone() }
+    let options = a.mix
+    let score: Option<Piece> = .None
+    let part = 0u64
+    let label = ""
+    if source!="" {
+        if instrument_index(c,source) is .Some(_) && !(std.sys.Fs.exists(source) ?? false) {
+            try { names.insert(0,source.clone())? } catch { _ => fail Problem { message:"Missing instrument." } }
+        } else {
+            let p = opened(source,c)?
+            part = part_number(p,a.get("part"))?
+            label = "audition ${p.title}"
+            if !a.values.contains("start") && !a.values.contains("end") {
+                let stop = seconds(p,p.length)
+                let start = if p.parts[part].notes.is_empty() { 0.0 } else { stop-12.0 }
+                for n in p.parts[part].notes { start = start.min(seconds(p,n[0])) }
+                options.start = start.max(0.0)
+                options.end = .Some(stop.min(options.start+12.0))
+            }
+            score = .Some(move p)
+        }
+    }
+    if names.is_empty() { fail Problem { message:"Choose instruments with --try." } }
+    if label=="" {
+        // Passage arguments apply to a piece. Standalone auditions always play the full phrase.
+        options = Options {}
+        label = "audition ${std.text.join(names," ")}"
+    }
+    expand(mut c,names)?
+    let versions: Vec<Version> = []
+    let alerts: Vec<str> = []
+    for name in names {
+        let p = if score is .Some(original) {
+            let copy = original.clone()
+            copy.parts[part].instrument = name.clone()
+            copy
+        } else { audition_phrase(c.instruments[require_instrument(c,name)?])? }
+        validate(p)?
+        expand_score(mut c,p)?
+        for alert in warnings(p,c)? { if !listed(alerts,alert) { alerts.push(alert.clone()) } }
+        gather(c,p)?
+        let lib = prepare(p,banks(c,p)?)?
+        let mix = mixdown(p,lib,options,true)?
+        let id = versions.len()+1
+        versions.push(Version { piece:move p,file:"$id-$name",audio:move mix.audio })
+    }
+    let common = match_levels(mut versions)?
+    let path = new_folder(label,a.get("out"))?
+    try { save_versions(path,c,versions,common,options.start,0.0,names,alerts)? }
+    catch { Problem { message } => { discard_folder(path); fail Problem { message:message.clone() } } }
+}

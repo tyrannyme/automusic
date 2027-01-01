@@ -1,0 +1,291 @@
+namespace window
+
+extern service Ribbons {
+    fn draw(data: [f32], w: u32, h: u32) -> i32 = "stage_ribbons"
+}
+
+struct Player {
+    needs:Needs = Needs {}
+    news:auto.newer.Controller = auto.newer.Controller {}
+    film:Film = Film {}
+    monitor:Monitor = Monitor {}
+    audition:Audition = Audition {}
+    pointer:Pointer = Pointer {}
+    work: Work = Work {}
+    listen_state: Listen = Listen {}
+    drafts: auto.look.Drafts<Draft> = auto.look.Drafts<Draft> {}
+    seeking: bool = false
+    mixer: Mixer = Mixer {}
+    form: Form = Form {}, stretch: Option<[u64;2]> = .None, span: Option<[u64;2]> = .None
+    modified:bool = false
+    first: u64 = 0, files: Files = Files {}, edit: Editing = Editing {}, sounds: Vec<str>
+    undo: bool = false, redo: bool = false
+    feedback: Feedback, p: studio.Piece, threads: Vec<Thread>, light: Vec<f32>, peaks: Vec<[f32;2]>, time: auto.time.Time
+    image: ui.ImageId = ui.ImageId.none(), zoom: f64 = 1.0, restart: bool = false
+    looped: bool = false, levels: Vec<Vec<f64>>
+}
+fn Player.level(t: Player) -> f32 {
+    let i = (t.time.now*50.0).to_u64()
+    if i<t.light.len() { t.light[i] } else { 0.0 }
+}
+fn compact(k: auto.look.Look) -> bool { k.w<1190.0 || k.h<720.0 }
+fn foot(k: auto.look.Look) -> f32 { if compact(k) { 60.0 } else { 74.0 } }
+fn tape(k: auto.look.Look) -> f32 { if compact(k) { 80.0 } else { (k.h*0.121).clamp(82.0,122.0) } }
+fn height(k: auto.look.Look) -> f32 { (k.h-44.0-foot(k)-tape(k)).max(1.0) }
+
+pub fn main() -> u8 fails { std.Malformed, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, auto.formats.Reader, auto.fetch.Web, studio.Notice, studio.Fourier, studio.Mpeg, studio.Algebra } {
+        let args = std.os.args()
+        if studio.answers(args) { return studio.run(args)? }
+    }
+    provide { std.sys.Host, std.tasks.PoolTasks, auto.formats.Reader, studio.Fourier, studio.Mpeg, studio.Algebra, ui.WindowHost, auto.desktop.Desktop, auto.look.Fonts, auto.stage.Card, Ribbons, auto.audio.Device, auto.audio.Sources, auto.update.Transfer, auto.fetch.Web } {
+        let jobs = std.sync.Channel.new<Job>(0)
+        let replies = std.sync.Channel.new<Reply>(0)
+        let work = std.sync.Channel.new<Render>(0)
+        let done = std.sync.Channel.new<Rendered>(0)
+        let requests = std.sync.Channel.new<Scan>(0); let results = std.sync.Channel.new<Scanned>(0)
+        let queue = std.sync.Channel.new<Prepare>(0); let layers = std.sync.Channel.new<Prepared>(0)
+        let movies = std.sync.Channel.new<MovieJob>(0); let reports = std.sync.Channel.new<MovieReport>(0)
+        let quit = std.sync.Channel.new<bool>(1)
+        let status = 1u8
+        scope {
+            let exporter = fork { movie_worker(movies,reports) }
+            let monitor = fork { provide { std.sys.Env.Snapshot } { monitor_worker(queue,layers) } }
+            let index = fork { provide { std.sys.Env.Snapshot } { indexer(requests,results) } }
+            let task = fork { provide { std.sys.Env.Snapshot } { worker(jobs,replies) } }
+            let renders = fork { provide { std.sys.Env.Snapshot } { renderer(work,done) } }
+            status = try { go(std.os.args(),quit,movies,reports,queue,layers,requests,results,jobs,replies,work,done)? } catch { studio.Problem { message } => { std.sys.Stdio.eprintln(message); 1u8 }, _ => 1u8 }
+            // The window is gone. Nobody waits for the rest of a mix: files being
+            // written get a second to finish, then the process ends. An export
+            // that was asked for finishes first, and a stopped film clears up.
+            let end = fork { provide { std.sys.SystemProcess } { leave(quit,status) } }
+            movies.close(); std.tasks.Task.join_ok(move exporter); reports.close()
+            queue.close(); std.tasks.Task.join_ok(move monitor)
+            while layers.len()>0 {
+                let leftover = try { layers.recv()? } catch { _ => break }
+                leftover.free()
+            }
+            layers.close()
+            requests.close(); results.close(); std.tasks.Task.join_ok(move index)
+            work.close(); done.close(); std.tasks.Task.join_ok(move renders)
+            jobs.close(); replies.close()
+            std.tasks.Task.join_ok(move task)
+            std.tasks.Task.cancel(move end)
+        }
+        std.sync.Channel.release(move quit)
+        std.sync.Channel.release(move movies); std.sync.Channel.release(move reports)
+        std.sync.Channel.release(move queue); std.sync.Channel.release(move layers)
+        std.sync.Channel.release(move requests); std.sync.Channel.release(move results)
+        std.sync.Channel.release(move work); std.sync.Channel.release(move done)
+        std.sync.Channel.release(move jobs); std.sync.Channel.release(move replies)
+        status
+    }
+}
+fn go(words: Vec<str>,quit:std.sync.Channel<bool>,movies:std.sync.Channel<MovieJob>,reports:std.sync.Channel<MovieReport>,queue:std.sync.Channel<Prepare>,layers:std.sync.Channel<Prepared>,requests:std.sync.Channel<Scan>,results:std.sync.Channel<Scanned>,jobs: std.sync.Channel<Job>,replies: std.sync.Channel<Reply>,work: std.sync.Channel<Render>,done: std.sync.Channel<Rendered>) -> u8 needs { std.sys.Clock,std.sys.Random,std.sys.Stdio,std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra,ui.WindowHost,auto.desktop.Desktop,auto.look.Fonts,auto.stage.Card,Ribbons,auto.audio.Device,auto.audio.Sources,auto.update.Transfer,auto.fetch.Web } fails { std.Malformed, std.sys.IoError,studio.Problem } {
+    let args = words.clone()
+    if (args.len()==6 || args.len()==8) && args[0]=="--video" {
+        let part = if args.len()==8 { [std.num.parse_f64(args[6])?,std.num.parse_f64(args[7])?] } else { [0.0f64,0.0] }
+        let result = encode_video(args[1],args[2],args[3]=="4k",args[4],args[5],jobs,part[0],part[1])?
+        std.sys.Stdio.write_out("$result\n")?
+        return 0
+    }
+    if args.len()==4 && args[0]=="--check-video" {
+        check_video(args[1],args[2],args[3]=="4k")?
+        return 0
+    }
+    if args.len()==2 && args[0]=="--check-live" {
+        if !verify_layers(args[1],studio.score_file(args[1])?,queue,layers) { fail studio.Problem { message:"Live balance or exact handoff did not match." } }
+        return 0
+    }
+    if args.len()==2 && args[0]=="--prepare-layers" {
+        prepare_layers(args[1],studio.score_file(args[1])?,false,queue)?
+        return 0
+    }
+    if args.len()>1 && args[0]=="--prepare" {
+        for i in 1..args.len() {
+            render_job(Job { path:args[i].clone(),serial:0,warm:true },replies,jobs)?
+        }
+        return 0
+    }
+    let back = 0.0f64
+    if args.is_empty() && reopened(std.sys.Env.var("AUTO_REOPEN") ?? "") is .Some((at,path)) { args = [path.clone()]; back = at }
+    let tracks: Vec<Recording> = []
+    let player = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:[],p:studio.Piece { format:1,parts:[] },light:[],peaks:[],time:auto.time.Time { frame:1.0/48000.0 },sounds:studio.sounds()? }
+    if !args.is_empty() && args[0]!="" {
+        if std.sys.Fs.stat(args[0])?.kind==.Dir && !(try { std.sys.Fs.stat(studio.join(args[0],"piece.json"))?.kind==.File } catch { _ => false }) {
+            player.scan(args[0]); player.files.page = true
+        } else {
+            // Open the window first. The mix follows from a worker.
+            let p = studio.score_file(args[0])?
+            player.listen(args[0],p,mut tracks,0)?
+            player.time.playing = false
+            player.time.now = back.clamp(0.0,player.time.long)
+            if args.contains("--compare") {
+                player.listen_state.requested = false
+                player.listen_state.ready = cached(player.feedback,p,0,1)
+            }
+            player.scan(studio.parent(args[0]) ?? ".")
+        }
+    } else {
+        player.files.page = true
+        if at_home()? is .Some(folder) { player.scan(folder) }
+    }
+    player.find_brief()
+    let script: Vec<str> = []
+    let at = 1u64
+    while at<args.len() {
+        if at+1>=args.len() { fail studio.Problem { message:"Use PIECE [--compare PIECE] [--script FILE]." } }
+        if args[at]=="--script" {
+            script = std.sys.Fs.read_text(args[at+1])?.lines()
+            if script.is_empty() { fail studio.Problem { message:"Add a step to the window script." } }
+        } else if args[at]=="--compare" && tracks.len()==1 {
+            player.work.second = args[at+1].clone()
+        } else { fail studio.Problem { message:"Use PIECE [--compare PIECE] [--script FILE]." } }
+        at += 2
+    }
+    let silent = !script.is_empty()
+    if silent && player.files.refresh {
+        player.files.list = scan(player.files.folder,[],requests)
+        player.files.number_rows()
+        player.files.refresh = false; player.files.due = std.u64.MAX
+    }
+    if !silent { player.news = auto.newer.open() }
+    if auto.stage.Card.open(0)<1 { return 4 }
+    let .Some(w) = auto.look.open("Automusic",1600.0,1000.0,move player,script) else { return 3 }
+    if !w.icons(window.symbol.FONT) { return 7 }
+    let sound = auto.audio.Mix { player:auto.audio.Player { mute:silent } }
+    let pixels: Vec<u8> = []
+    let last = -1.0f64; let zoom = 0.0f64; let width = 0u32; let high = 0u32
+    let closing_video = false
+    let poll = 0u64
+    loop {
+        let ready = !w.app.tool.needs.running && !w.app.tool.needs.go && w.app.tool.work.export=="" && w.app.tool.film.folder=="" && !w.app.tool.listen_state.waiting && w.app.tool.work.busy=="" && !w.app.tool.work.writing
+        if !w.next(w.app.tool.film.folder!="",ready) { break }
+        if w.closing { closing_video = true; w.app.tool.film.cancel = true }
+        if w.app.tool.film.tick(mut w.app.look,reports) { w.changed() }
+        if w.app.tool.film.away {
+            w.app.tool.film.away = false
+            let file = std.mem.replace(mut w.app.tool.film.output,"")
+            w.app.tool.lacks(mut w.app.look,.Film,file,w.app.tool.film.large,w.app.tool.film.span); w.changed()
+        }
+        if w.app.tool.needs_tick(mut w.app.look,tracks,movies,work) { last = -1.0; w.changed() }
+        if closing_video && w.app.tool.film.folder=="" { w.quit = true; break }
+        let now = w.app.look.now
+        match w.app.tool.news.tick_when(mut w.app.look,w.app.tool.unfinished(),w.app.tool.bookmark()) {
+            .Exit => { w.quit = true; break }
+            .Draw => w.changed()
+            .Same => ()
+        }
+        w.app.tool.ask_file(mut w.app.look)
+        let file = w.files()
+        try {
+            if w.app.tool.files_tick(mut w.app.look,mut tracks,file,silent,movies,work)? { last = -1.0; poll = 0; w.changed() }
+        } catch { studio.Problem { message } => { w.app.look.keep(message); w.changed() } }
+        if w.app.tool.index_tick(mut w.app.look,requests,results) { w.changed() }
+        if w.app.tool.files.page {
+            if w.app.tool.files.groups_tick(mut w.app.look) { w.changed() }
+            let place = w.place(project_id())
+            if w.app.tool.files.projects.tick(mut w.app.look,project_id(),place) { w.changed() }
+        }
+        if w.app.tool.gallery(mut w.sh,w.app.look) { w.changed() }
+        if w.app.tool.render_tick(mut tracks,mut w.app.look,work,done,silent) { last = -1.0; w.changed() }
+        if w.app.tool.files.page && !w.app.tool.files.preview && !tracks.is_empty() {
+            last = -1.0
+            sound.stop()
+            w.show()
+            continue
+        }
+        if tracks.is_empty() { w.show(); continue }
+        if w.app.tool.listen_state.requested && w.more_to_come() {
+            w.app.tool.listen_state.due = now+48000000
+        }
+        if w.app.tool.pump(mut w.app.look,mut tracks,jobs,replies) { last = -1.0; w.changed() }
+        let i = w.app.tool.files.take
+        if w.app.tool.edit.request!=0 || w.app.tool.edit.preview is .Some(_) || w.app.tool.edit.tone is .Some(_) {
+            try { w.app.tool.apply_edit(mut tracks,silent,work)? } catch { studio.Problem { message } => { w.app.tool.p = tracks[i].mix.score.clone(); w.app.look.keep(message) } }
+            last = -1.0; w.changed()
+        }
+        if w.app.tool.feedback.path=="" && w.app.tool.feedback.pending!=0 {
+            w.app.tool.feedback.pending = 0; w.app.tool.keep_draft(); w.app.look.keep("Add a note before sharing a review.")
+        }
+        if w.app.tool.feedback.path!="" && (now>=poll || w.app.tool.feedback.pending!=0) {
+            poll = now+500000000
+            if !w.app.tool.edit.drag && w.app.tool.mixer.drag==0 && !w.app.tool.feedback.open {
+                try {
+                    if w.app.tool.refresh_score(mut tracks,mut w.app.look,work)? { last = -1.0; w.changed() }
+                } catch { studio.Problem { message } => w.app.look.keep(message) }
+            }
+            let before = w.app.tool.feedback.saved.revision
+            try { w.app.tool.feedback.sync(mut w.app.look,w.app.tool.time.long,if i==0 { "A" } else { "B" })? } catch { studio.Problem { message } => w.app.look.keep(message) }
+            if before!=w.app.tool.feedback.saved.revision { tracks[i].feedback = w.app.tool.feedback.clone(); w.changed() }
+        }
+        try {
+            if w.app.tool.answers(mut w.app.look,mut tracks,work)? { last = -1.0; w.changed(); if i>=tracks.len() { continue } }
+        } catch { studio.Problem { message } => { w.app.look.keep(message); w.changed() } }
+        w.app.look.again(500)
+        w.app.tool.monitor_tick(mut sound,tracks[i],mut w.app.look,queue,layers)
+        if w.app.tool.follow(mut sound,tracks[i],mut w.app.look) { last = -1.0; w.changed() }
+        if w.app.tool.pointer.dirty { last = -1.0; w.app.tool.pointer.dirty = false }
+        let x = w.app.look.w.to_u32(); let y = height(w.app.look).to_u32()
+        if !w.app.tool.edit.open && !w.app.tool.files.page && x>0 && (x!=width || y!=high || last!=w.app.tool.time.now || zoom!=w.app.tool.zoom) {
+            w.app.tool.follow_pointer(w.app.look)
+            let data = w.app.tool.vertices(x.to_f32(),y.to_f32())
+            if Ribbons.draw(data,x,y)!=1 { return 5 }
+            if x!=width || y!=high { pixels = Vec.filled(x.to_u64()*y.to_u64()*4,0u8) }
+            if auto.stage.Card.take(mut pixels,mut width,mut high,1)!=1 { return 6 }
+            w.app.tool.image = w.sh.replace_image(w.app.tool.image,pixels,width.to_u64(),high.to_u64())
+            last = w.app.tool.time.now; zoom = w.app.tool.zoom; w.changed()
+        }
+        if w.app.tool.edit.open || w.app.tool.files.page { last = -1.0 }
+        w.show()
+    }
+    sound.release()
+    w.app.tool.park_drafts()
+    let filming = w.app.tool.film.folder!=""
+    if filming { let _ = w.app.tool.film.stop() }
+    if !w.app.tool.work.writing && !filming { let _ = quit.send(true) }
+    if w.failed { return 1 }
+    0
+}
+
+fn leave(quit:std.sync.Channel<bool>,status:u8) needs { std.sys.Process,std.tasks.Tasks } {
+    if quit.len()==0 { return }
+    try { std.tasks.sleep(std.time.seconds(1))? } catch { _ => return }
+    std.sys.Process.exit(status)
+}
+// The comparison clock is relative to its clip. The score, pins and
+// transport always use the absolute song position.
+fn Player.follow(mut t:Player,mut sound:auto.audio.Mix,track:Recording,mut k:auto.look.Look) -> bool
+    needs { auto.audio.Device } {
+    if t.restart { sound.stop(); t.restart = false }
+    let comparing = t.audition.playing
+    if !comparing && t.listen_state.waiting && !t.listen_state.ready { return false }
+    sound.player.opening = !comparing && t.listen_state.partial
+    let around:Option<[f64;2]> = if comparing { .None } else { t.around() }
+    sound.player.between = if around is .Some(s) { .Some((s[0],s[1])) } else { .None }
+    let loops = t.looped || around is .Some(_)
+    let offset = if comparing { t.audition.offset } else { 0.0 }
+    // Preserve the clip clock exactly. Subtracting the offset again can
+    // round differently and make the player interpret each tick as a seek.
+    let at = if comparing { t.audition.elapsed } else { t.time.now }
+    let playing = t.time.playing
+    let result = if comparing {
+        sound.player.follow(t.audition.pcm,2,48000,mut at,mut playing,false,false,k.now)
+    } else if t.monitor.loaded {
+        sound.follow(mut at,mut playing,loops,t.seeking,k.now)
+    } else if track.pcm.is_empty() {
+        sound.player.follow_file(std.bytes.of_str("${track.stream_path}.listen1"),std.bytes.of_str(track.stream_stamp),track.stream_frames,mut at,mut playing,loops,t.seeking,k.now)
+    } else {
+        sound.player.follow(track.pcm,2,48000,mut at,mut playing,loops,t.seeking,k.now)
+    }
+    if result is .Goes { k.again(0) }
+    if result is .Refused { k.tell("Could not open the audio device.","Reconnect",PLAY) }
+    else if result is .Lost { gone } { k.tell(if gone { "Sound device disconnected." } else { "Playback stopped." },"Reconnect",PLAY) }
+    else if t.time.playing && !playing {
+        if comparing { t.back_to_song(); k.again(0); return true }
+        at = t.time.long
+    }
+    if comparing { t.audition.elapsed = at }
+    t.time.now = offset+at; t.time.playing = playing
+    false
+}

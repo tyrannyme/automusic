@@ -1,0 +1,11 @@
+namespace studio
+
+// NumPy 2.5.5 float64 ufunc outputs. These inputs round differently
+// under scalar libm even when the frequencies are exactly representable.
+test "concert EQ rounds the frequency grid and powers like NumPy" {
+    assert eq_log(839.0*44100.0/4096.0)==9.108659601182799
+    assert eq_log2(391.0/330.0)==0.24470258306153644
+    assert eq_log10(0.000225)==-3.6478174818886377
+    assert eq_weight(-0.01171875)==0.988349647113845
+    assert eq_power(-1.25)==0.056234132519034905
+}

@@ -1,0 +1,105 @@
+namespace studio
+
+// Without snapping a key press still moves a note by something one can hear.
+pub const GRAIN: f64 = 0.03125
+
+// A note that lies on a line goes from line to line. One that was played by
+// hand keeps its distance from them.
+fn on_grid(x:f64) -> bool { std.f64.abs(x*24.0-std.f64.round(x*24.0))<0.000001 }
+pub fn on_step(x:f64,step:f64) -> f64 {
+    if step<=0.0 { return std.f64.round(x*1000.0)/1000.0 }
+    let n = std.f64.round(1.0/step)
+    std.f64.round(x*n)/n
+}
+pub fn dragged(start:f64,delta:f64,step:f64) -> f64 {
+    (if step>0.0 && on_grid(start) { on_step(start+delta,step) } else { start+on_step(delta,step) }).max(0.0)
+}
+pub fn next_line(x:f64,right:bool,step:f64) -> f64 {
+    if !on_grid(x) || step<=0.0 { return (x+if right { step.max(GRAIN) } else { -step.max(GRAIN) }).max(0.0) }
+    let n = std.f64.round(1.0/step)
+    let line = if right { std.f64.floor(x*n+0.000001)+1.0 } else { std.f64.ceil(x*n-0.000001)-1.0 }
+    (line/n).max(0.0)
+}
+
+fn same_part(a:Part,new:[Part],n:u64) -> bool { n<new.len() && a.instrument==new[n].instrument && a.name==new[n].name && a.notes==new[n].notes }
+/// Where each old part is in the new list. Parts come and go one at a time.
+pub fn carried(old:[Part],new:[Part]) -> Vec<Option<u64>> {
+    let out:Vec<Option<u64>> = []
+    let j = 0u64
+    for i in 0..old.len() {
+        if old.len()==new.len() { out.push(.Some(i)); continue }
+        if old.len()<new.len() { while j<i+new.len()-old.len() && !same_part(old[i],new,j) { j += 1 } }
+        if old.len()>new.len() && !same_part(old[i],new,j) && i+new.len()<old.len()+j { out.push(.None); continue }
+        out.push(if j<new.len() { .Some(j) } else { .None }); j += 1
+    }
+    out
+}
+/// Where the parts of one version are in another that may be far from it.
+pub fn matched_parts(old:[Part],new:[Part]) -> Vec<Option<u64>> {
+    let out:Vec<Option<u64>> = [.None for a in old]; let used = [false for a in new]
+    for round in 0..3u64 {
+        for i in 0..old.len() {
+            if out[i] is .Some(_) { continue }
+            for j in 0..new.len() {
+                if used[j] || (round!=1 && i!=j) { continue }
+                if round==2 && old.len()!=new.len() { continue }
+                if round<2 && (old[i].instrument!=new[j].instrument || old[i].name!=new[j].name) { continue }
+                out[i] = .Some(j); used[j] = true; break
+            }
+        }
+    }
+    out
+}
+pub fn all_stay(where:[Option<u64>]) -> bool { for i in 0..where.len() { if where[i]!=.Some(i) { return false } }; true }
+fn now_at(where:[Option<u64>],n:u64) -> u64 { if n==0 || n>where.len() { 0 } else if where[n-1] is .Some(j) { j+1 } else { 0 } }
+/// Remarks count parts from 1. Keep each with its part when the list changes.
+pub fn follow_parts(mut r:Review,where:[Option<u64>]) -> bool {
+    let changed = false
+    for m in mut r.remarks {
+        if m.part>0 && now_at(where,m.part)!=m.part { m.part = now_at(where,m.part); changed = true }
+        for i in 0..m.parts.len() { if now_at(where,m.parts[i])!=m.parts[i] { m.parts[i] = now_at(where,m.parts[i]); changed = true } }
+        m.parts.retain { n => n!=0 }
+        for i in 0..m.targets.len() { if now_at(where,m.targets[i].part)!=m.targets[i].part { m.targets[i].part = now_at(where,m.targets[i].part); changed = true } }
+        m.targets.retain { f => f.part!=0 }
+    }
+    changed
+}
+
+fn called(s:str) -> Part { Part { instrument:s.clone() } }
+// A title as the name of a file, on any system.
+pub fn file_title(title:str) -> str {
+    let out = ""
+    for i in 0..title.len() {
+        if !title.is_char_boundary(i) { continue }
+        if out.len()>=80 { break }
+        let end = i+1
+        while end<title.len() && !title.is_char_boundary(end) { end += 1 }
+        let s = "${title[i..end]}"
+        out.push(if s.byte(0)<32 || "<>:\"/\\|?*".contains(s) { "-" } else { s })
+    }
+    while out.ends_with(".") || out.ends_with(" ") { out = "${out[..out.len()-1]}" }
+    let name = out.trim().clone()
+    while name.starts_with(".") { name = "${name[1..]}" }
+    if name=="" { return "Piece" }
+    let low = std.text.ascii_lower_str(name)
+    for word in ["con","prn","aux","nul","com","lpt"] {
+        if low.starts_with(word) && (low.len()==3 || (low.len()==4 && std.text.is_ascii_digit(low.byte(3)))) { return "$name piece" }
+    }
+    name
+}
+test "titles become file names" {
+    assert file_title("Air: a/b?")=="Air- a-b-" && file_title(" ..")=="Piece" && file_title("nul")=="nul piece" && file_title("Près du lac. ")=="Près du lac"
+}
+test "parts keep their numbers when one comes or goes" {
+    let a = [called("a"),called("b"),called("c")]
+    assert carried(a,[called("a"),called("c")])==[.Some(0u64),.None,.Some(1u64)]
+    assert carried(a,[called("b"),called("c")])==[.None,.Some(0u64),.Some(1u64)]
+    assert carried(a,[called("a"),called("b")])==[.Some(0u64),.Some(1u64),.None]
+    assert carried([called("a"),called("c")],a)==[.Some(0u64),.Some(2u64)]
+    assert carried(a,[called("a"),called("b"),called("c"),called("d")])==[.Some(0u64),.Some(1u64),.Some(2u64)]
+}
+test "lines of straight and triplet grids" {
+    assert next_line(1.0,true,0.25)==1.25 && next_line(1.1,true,0.25)==1.35
+    assert next_line(1.25,true,1.0/3.0)==4.0/3.0 && next_line(4.0/3.0,false,1.0/3.0)==1.0
+    assert dragged(0.25,0.3,1.0/6.0)==0.5 && next_line(0.0,false,0.25)==0.0 && next_line(2.0,true,0.0)==2.03125
+}

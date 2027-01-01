@@ -1,0 +1,34 @@
+namespace studio
+
+pub fn sounds() -> Vec<str> needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let names: Vec<str> = []
+    let c = catalog()?
+    for item in c.instruments { names.push(item.name.clone()) }
+    names.sort()
+    move names
+}
+
+pub fn score_file(path: str) -> Piece needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    // Only the isolated runner may evaluate a dropped score.
+    if std.text.ascii_lower_str(path).ends_with(".py") { fail Problem { message:"Render the script first, then open its take folder." } }
+    opened(path,catalog()?)?
+}
+
+pub fn write_export(path: str,p: Piece,audio: [f32],looping: bool) needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let name = std.text.ascii_lower_str(path)
+    if name.ends_with(".json") { save_text(path,write_piece(p))? }
+    else if name.ends_with(".mid") || name.ends_with(".midi") {
+        let c = catalog()?
+        expand_score(mut c,p)?
+        save_new(path,midi(p,c)?)?
+    }
+    else if name.ends_with(".wav") { save_new(path,wave(audio,2,if looping { 16 } else { 24 }))? }
+    else { fail Problem { message:"Give the new file a .wav, .mid or .json extension." } }
+}
+
+pub fn match_pair(a: [f32],b: [f32]) -> [f64;2] fails { Problem } {
+    let x = loudness(a,2); let y = loudness(b,2)
+    if !x.is_finite() || !y.is_finite() { fail Problem { message:"Choose two takes with sound." } }
+    let target = (-18.0f64).min(x-1.5-20.0*peak(a,2).log10()).min(y-1.5-20.0*peak(b,2).log10())
+    [db(target-x),db(target-y)]
+}

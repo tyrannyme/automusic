@@ -1,0 +1,313 @@
+namespace studio
+
+// MIDI-DDSP inference. Matrices are contiguous, row major, with features
+// along the last axis. The ordered shapes file defines the model ABI.
+pub shareable extern service Algebra {
+    fn unpack(x: [u8], mut dst: [u8]) -> bool = "am_unpack"
+}
+
+struct Net { weights: Map<str,[u64;2]> = Map.new<str,[u64;2]>(), values: Vec<f32> = [] }
+
+fn tensor(net: Net, key: str) -> [f32] from { net } {
+    if net.weights.get_view(key) is .Some(w) { return net.values[w[0]..w[1]] }
+    assert false
+    net.values[..0]
+}
+
+fn unpack_weights(shapes: [u8], data: [u8]) -> Net needs { Algebra } fails { std.json.Bad, Problem } {
+    let size = 4970445u64
+    let raw = Vec.filled(size*4,0u8)
+    if !Algebra.unpack(data,mut raw) { fail Problem { message:"Cannot open neural weights. Build the libraries with tools/network." } }
+    let net = Net { values:Vec.filled(size,0.0f32) }
+    let cursor = std.json.Cursor.new(shapes)
+    let at = 0u64
+    while cursor.next_field()? is .Some(field) {
+        let key = std.text.from_utf8_lossy(field.key_raw)
+        let shape = field.value.decode<Vec<u64>>()?
+        let length = 1u64
+        for dim in shape { length *= dim }
+        for i in 0..length {
+            let j = at+i
+            let bits = raw[j].to_u32() | (raw[size+j].to_u32()<<8u32) | (raw[2*size+j].to_u32()<<16u32) | (raw[3*size+j].to_u32()<<24u32)
+            net.values[j] = std.f32.from_bits(bits)
+        }
+        at += length
+        net.weights.insert(move key,[at-length,at])
+    }
+    net
+}
+
+fn neural_model(p: Piece, packs: [Pack]) -> Net needs { std.sys.Fs, std.sys.Env, Algebra } fails { Problem } {
+    for part in p.parts {
+        if part.mute || !part.instrument.starts_with("neural-") { continue }
+        let bank = pack("neural-players",packs)?
+        let archives: Vec<zip.Archive> = []
+        let shapes = member(bank,"shapes.json",mut archives)?
+        let expected: [u8;32] = [172,115,128,216,231,235,235,43,16,207,23,105,209,210,18,195,64,189,255,137,183,214,68,24,246,39,61,70,76,197,149,246]
+        if std.crypto.sha256(shapes)!=expected { fail Problem { message:"Unsupported neural model. Fetch neural-players-1." } }
+        let data = member(bank,"weights.xz",mut archives)?
+        return try { unpack_weights(shapes,data)? } catch { std.json.Bad { .. } => fail Problem { message:"Malformed network shapes." }, _ => ? }
+    }
+    Net {}
+}
+
+fn product(x: [f32], w: [f32], width: u64) -> Vec<f32> {
+    let y = Vec.filled(x.len()/width*(w.len()/width),0.0f32)
+    if width==1 {
+        for i in 0..x.len() { for j in 0..w.len() { y[i*w.len()+j] = x[i]*w[j] } }
+    } else if x.len()==width { matvec(x,w,mut y) }
+    else { matmul(x,w,mut y,width) }
+    y
+}
+
+fn dense(net: Net, name: str, x: [f32]) -> Vec<f32> {
+    let w = tensor(net,"$name/kernel")
+    let bias = tensor(net,"$name/bias")
+    let y = product(x,w,w.len()/bias.len())
+    for i in 0..y.len() { y[i] += bias[i%bias.len()] }
+    y
+}
+
+fn mean32(x: [f32]) -> f32 {
+    pairwise(x)/x.len().to_f32()
+}
+
+fn standardize(mut x: [f32], variance: [f32], gamma: [f32], beta: [f32], eps: f32) {
+    let scale = (mean32(variance)+eps).sqrt()
+    for i in 0..x.len() { x[i] = x[i]/scale*gamma[i%gamma.len()]+beta[i%beta.len()] }
+}
+
+fn normalize(mut x: [f32], net: Net, name: str) {
+    let mean = mean32(x)
+    let variance = Vec.filled(x.len(),0.0f32)
+    for i in 0..x.len() { x[i] -= mean; variance[i] = x[i]*x[i] }
+    standardize(mut x,variance,tensor(net,"$name/scale"),tensor(net,"$name/shift"),1.0e-5)
+}
+
+fn layers(net: Net, name: str, depth: u64, move x: Vec<f32>) -> Vec<f32> {
+    for i in 0..depth {
+        let at = "$name/stack/layer_with_weights-$i/layer_with_weights-"
+        x = dense(net,"${at}0",x)
+        let gamma = tensor(net,"${at}1/gamma")
+        let beta = tensor(net,"${at}1/beta")
+        let n = gamma.len()
+        let variance = Vec.filled(n,0.0f32)
+        for j in 0..x.len()/n {
+            let row = j*n
+            let mean = mean32(x[row..row+n])
+            for k in 0..n { x[row+k] -= mean; variance[k] = x[row+k]*x[row+k] }
+            standardize(mut x[row..row+n],variance,gamma,beta,0.001)
+        }
+        for a in mut x { if a<=0.0 { a *= 0.2 } }
+    }
+    dense(net,"$name/dense_out",x)
+}
+
+fn logistic(x: f32) -> f32 { 1.0/(1.0+exp32(-x)) }
+
+fn cell(net: Net, name: str, x: [f32], mut h: [f32]) {
+    let n = h.len()
+    let kernel = tensor(net,"$name/kernel")
+    let recurrent = tensor(net,"$name/recurrent_kernel")
+    let bias = tensor(net,"$name/bias")
+    let a = product(x,kernel,x.len())
+    let b = product(h,recurrent,n)
+    for i in 0..a.len() { a[i] += bias[i]; b[i] += bias[3*n+i] }
+    for i in 0..n {
+        let z = logistic(a[i]+b[i])
+        let r = logistic(a[n+i]+b[n+i])
+        h[i] = z*h[i]+(1.0-z)*saturation(a[2*n+i]+r*b[2*n+i])
+    }
+}
+
+fn bidirectional(net: Net, name: str, x: [f32], count: u64, n: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let y = Vec.filled(count*2*n,0.0f32)
+    let width = x.len()/count
+    // Each recurrent direction depends only on its own previous frame.
+    let both = std.tasks.par_map([0u64,1u64]) { dir =>
+        let states = Vec.filled(count*n,0.0f32)
+        let side = if dir==0 { "forward_layer" } else { "backward_layer" }
+        let key = "$name/$side/cell"
+        let h = Vec.filled(n,0.0f32)
+        for i in 0..count {
+            let j = if dir==0 { i } else { count-i-1 }
+            cell(net,key,x[j*width..j*width+width],mut h)
+            for k in 0..n { states[j*n+k] = h[k] }
+        }
+        move states
+    }
+    for j in 0..count {
+        for dir in 0u64..2 {
+            for k in 0..n { y[(2*j+dir)*n+k] = both[dir][j*n+k] }
+        }
+    }
+    y
+}
+
+fn expression(net: Net, pitches: [u64], durations: [u64], player: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let count = pitches.len()
+    let seconds = Vec.filled(count,0.0f32)
+    for i in 0..count { seconds[i] = durations[i].to_f32()*0.004 }
+    let duration = dense(net,"ex/duration_emb",seconds)
+    let emb = tensor(net,"ex/pitch_emb/embeddings")
+    let who = tensor(net,"ex/instrument_emb/embeddings")
+    let x = Vec.filled(192*count,0.0f32)
+    for i in 0..count {
+        for k in 0u64..64 {
+            x[i*192+k] = emb[pitches[i]*64+k]
+            x[i*192+64+k] = duration[i*64+k]
+            x[i*192+128+k] = who[player*64+k]
+        }
+    }
+    let y = bidirectional(net,"ex/birnn",x,count,128)
+    let a = [0.0f32;128]
+    let b = Vec.filled(128,0.0f32)
+    let input = [0.0f32;262]
+    let out = Vec.filled(count*6,0.0f32)
+    for i in 0..count {
+        for j in 0u64..256 { input[j] = y[256*i+j] }
+        cell(net,"ex/rnn1/cell",input,mut a)
+        cell(net,"ex/rnn2/cell",a,mut b)
+        let state = b.clone()
+        normalize(mut state,net,"ex/norm")
+        let v = layers(net,"ex/dense_out/dense_out",2,move state)
+        for j in 0u64..6 {
+            input[256+j] = if pitches[i]>0 { v[j] } else { 0.0 }
+            out[i*6+j] = input[256+j].clamp(0.0,1.0)
+        }
+    }
+    out
+}
+
+// Retain the most likely 95%, then sample them in ascending pitch order.
+fn likely(logits: [f32], draw: f64) -> u64 {
+    let top = logits[0]
+    for x in logits { top = top.max(x) }
+    let p = [0.0f64;201]
+    let order: Vec<u64> = []
+    let sum = 0.0f64
+    for i in 0..logits.len() {
+        p[i] = (logits[i].to_f64()-top.to_f64()).exp()
+        sum += p[i]
+        order.push(i)
+    }
+    order.sort_by { i,j => if p[i]>p[j] { .Less } else if p[i]<p[j] { .Greater } else { .Equal } }
+    let total = 0.0f64
+    let high = 0u64
+    for i in order {
+        if total>=0.95*sum { p[i] = 0.0 }
+        else { total += p[i]; high = std.num.max(high,i) }
+    }
+    let limit = draw*total
+    let cumulative = 0.0f64
+    for i in 0..high { cumulative += p[i]; if cumulative>limit { return i } }
+    high
+}
+
+fn pitch_curve(net: Net, z: [f32], notes: [f32], draws: [f64]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let root = "sg/decoder/midi_to_f0"
+    let n = notes.len()
+    let v = bidirectional(net,"$root/birnn",z,n,256)
+    let a = [0.0f32;256]
+    let b = Vec.filled(256,0.0f32)
+    let input = [0.0f32;713]
+    let result = Vec.filled(n,0.0f32)
+    for i in 0..n {
+        for k in 0u64..512 { input[k] = v[i*512+k] }
+        cell(net,"$root/rnn1/cell",input,mut a)
+        cell(net,"$root/rnn2/cell",a,mut b)
+        let state = b.clone()
+        normalize(mut state,net,"$root/norm")
+        let scores = dense(net,"$root/dense_out",state)
+        let step = likely(scores,draws[i])
+        for k in 512u64..713 { input[k] = 0.0 }
+        input[512+step] = 1.0
+        result[i] = (step.to_f64()/100.0-1.0).to_f32()+notes[i]
+    }
+    result
+}
+
+fn conv_layer(net: Net, name: str, x: [f32], n: u64, stride: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let w = tensor(net,"$name/kernel")
+    let b = tensor(net,"$name/bias")
+    let k = x.len()/n
+    let width = w.len()/3
+    let y = Vec.filled(n*b.len(),0.0f32)
+    // Rows are independent. Keep the three taps in their original order
+    // and accumulate directly into disjoint output tiles.
+    let cols = b.len()
+    std.tasks.par_for_chunks_mut(mut y,64*cols) { tile, mut block =>
+        let first = tile*64
+        let count = block.len()/cols
+        let row = Vec.filled(block.len(),0.0f32)
+        for shift in 0u64..3 {
+            let start = std.num.max(first+shift*stride,stride)
+            let stop = std.num.min(first+count+shift*stride,n+stride)
+            if start>=stop { continue }
+            let offset = (start-(first+shift*stride))*cols
+            let size = (stop-start)*cols
+            matmul(x[(start-stride)*k..(stop-stride)*k],w[shift*width..shift*width+width],mut row[..size],k)
+            for j in 0..size { block[offset+j] += row[j] }
+        }
+        for j in 0..block.len() { block[j] += b[j%cols] }
+    }
+    y
+}
+
+fn timbre(net: Net, z: [f32], pitch: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let root = "sg/decoder/midi_f0_to_harmonic"
+    let n = pitch.len()
+    let freq = Vec.filled(n,0.0f32)
+    for i in 0..n { freq[i] = pitch[i]/127.0 }
+    let heard = dense(net,"sg/decoder/q_pitch_emb",freq)
+    let features = Vec.filled(n*384,0.0f32)
+    for i in 0..n {
+        for j in 0u64..320 { features[i*384+j] = z[i*320+j] }
+        for j in 0u64..64 { features[i*384+320+j] = heard[i*64+j] }
+    }
+    let x = conv_layer(net,"$root/net/conv_in",features,n,1)
+    let active = x.clone()
+    for i in 0u64..20 {
+        for j in 0..x.len() { active[j] = x[j].max(0.0) }
+        let y = conv_layer(net,"$root/net/layers/$i/layer_with_weights-0",active,n,1u64<<(i%5))
+        normalize(mut y,net,"$root/net/norms/$i")
+        for j in 0..x.len() { x[j] += y[j] }
+    }
+    normalize(mut x,net,"$root/norm")
+    dense(net,"$root/dense_out",x)
+}
+
+fn positive(x: f32) -> f64 { 2.0*logistic(x).to_f64().pow(2.302585092994046)+1.0e-7 }
+
+struct Curves { pitch: Vec<f32>, values: Vec<f32> }
+
+fn curves(net: Net, pitches: [u64], durations: [u64], style: [f32], player: u64, draws: [f64]) -> Curves needs { std.tasks.Tasks } {
+    let n = draws.len()
+    let x = Vec.filled(n*10,0.0f32)
+    let notes = Vec.filled(n,0.0f32)
+    let at = 0u64
+    for i in 0..pitches.len() {
+        let length = durations[i]
+        for j in 0..length {
+            let m = at+j
+            notes[m] = pitches[i].to_f32()
+            for k in 0u64..6 { x[10*m+k] = style[6*i+k] }
+            x[m*10+6] = notes[m]/127.0
+            if j==0 { x[m*10+7] = 1.0 }
+            if j+1==length { x[m*10+8] = 1.0 }
+            if pitches[i]>0 { x[m*10+9] = ((j+1).to_f64()/length.to_f64()).to_f32() }
+        }
+        at += length
+    }
+    let shape = layers(net,"sg/z_preconditioning_stack",5,move x)
+    let who = tensor(net,"sg/instrument_emb/embeddings")
+    let z = Vec.filled(n*320,0.0f32)
+    for i in 0..n {
+        for j in 0u64..256 { z[320*i+j] = shape[i*256+j] }
+        for j in 0u64..64 { z[320*i+256+j] = who[player*64+j] }
+    }
+    let pitch = pitch_curve(net,z,notes,draws)
+    let values = timbre(net,z,pitch)
+    for i in 0..n { if notes[i]==0.0 { pitch[i] = 0.0 } }
+    Curves { pitch:move pitch,values:move values }
+}

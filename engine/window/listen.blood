@@ -1,0 +1,287 @@
+namespace window
+
+// Only the foreground owns the device. Jobs have no window references and
+// a result is accepted only by the selection that asked for it.
+struct Job { expected:str = "", path: str, serial: u64, warm: bool = false, cached: bool = false }
+@derive(std.Json)
+struct Shape {
+    renderer:str = "", audio_hash:str = ""
+    stamp: str, levels: Vec<Vec<f64>>, peaks: Vec<f64>, light: Vec<f64>
+    contours: Vec<Vec<f64>>
+}
+struct Reply {
+    serial: u64, stamp: str, shape: Option<Shape> = .None, pcm: Vec<i16> = []
+    early: bool = false, error: str = ""
+}
+struct Listen {
+    serial: u64 = 0, requested: bool = false, waiting: bool = false
+    ready: bool = false, partial: bool = false, due: u64 = 0, idle: u64 = 0
+}
+fn frames_of(p: studio.Piece) -> u64 { ((studio.seconds(p,p.length)+3.0)*48000.0).round_ties_even().to_u64() }
+fn cached(f: Feedback,p: studio.Piece,offset: u64,check: i32) -> bool needs { auto.audio.Device } {
+    auto.audio.Device.stream(std.bytes.of_str("${f.path}.listen1"),std.bytes.of_str(f.stamp),frames_of(p),offset,check)==1
+}
+fn stamped_mix(stamp:str,pcm:[i16]) -> Vec<u8> {
+    let data = Vec.filled(64+pcm.len()*2,0u8)
+    for i in 0..64u64 { data[i] = stamp.byte(i) }
+    for i in 0..pcm.len() {
+        let x = (65536+pcm[i].to_i32()).to_u32()
+        data[64+2*i] = (x&255u32).to_u8(); data[65+2*i] = ((x>>8)&255u32).to_u8()
+    }
+    move data
+}
+fn store_mix(path:str,stamp:str,pcm:[i16]) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.write_atomic("$path.listen1",stamped_mix(stamp,pcm))?; true } catch { _ => false }
+}
+fn make_shape(mix: studio.Timeline,stamp: str) -> Shape needs { studio.Fourier } {
+    let t = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:strands(mix.score),p:mix.score.clone(),light:[],peaks:[],time:auto.time.Time {},sounds:[] }
+    t.analyse(studio.analysis_signal(mix.audio))
+    let contours: Vec<Vec<f64>> = []
+    for e in t.threads { contours.push(e.envelope.clone()) }
+    let peaks: Vec<f64> = []
+    for pair in studio.waveform(mix.audio,2,4000) { peaks.push(pair[0].to_f64()); peaks.push(pair[1].to_f64()) }
+    Shape { stamp:stamp.clone(),levels:levels(mix),peaks:move peaks,light:[x.to_f64() for x in t.light],contours:move contours }
+}
+// Loading banks for notes late in the song can take longer than playing
+// the opening. Restrict only the temporary audition, never the saved mix.
+fn opening(p:studio.Piece,end:f64) -> studio.Piece {
+    let q = p.clone()
+    q.length = beat(p,end)
+    for i in 0..p.parts.len() {
+        let a = p.parts[i]
+        q.parts[i].notes = []; q.parts[i].techniques = []
+        for j in 0..a.notes.len() {
+            if a.notes[j][0]>=q.length { continue }
+            q.parts[i].notes.push(a.notes[j].clone())
+            q.parts[i].techniques.push(a.techniques[j].clone())
+        }
+        if q.parts[i].notes.is_empty() { q.parts[i].mute = true }
+    }
+    q
+}
+fn sketch(p:studio.Piece,duration:f64) -> Vec<[f32;2]> {
+    let peaks = Vec.filled(4000,[0.0f32,0.0f32])
+    for part in p.parts {
+        if part.mute { continue }
+        for n in part.notes {
+            let a = (studio.seconds(p,n[0])*4000.0/duration).to_u64()
+            let b = (studio.seconds(p,n[0]+n[2])*4000.0/duration).to_u64()
+            for i in a..std.num.min(b+1,4000u64) {
+                let power = (n[3]*0.002/(1.0+(i-a).to_f64()*0.09)).to_f32()
+                peaks[i][1] = peaks[i][1].max(power)
+            }
+        }
+    }
+    peaks
+}
+
+// The bundled opening and the full recording carry the same revision.
+// A changed score, truncated file or unsupported format falls back to rendering.
+fn lossless(path:str,frames:u64) -> Option<Vec<i16>> needs { std.sys.Fs,auto.formats.Reader } {
+    let data = try { std.sys.Fs.read(path)? } catch { _ => return .None }
+    let sound = try { auto.formats.stereo(.Flac,data,frames)? } catch { _ => return .None }
+    if sound.sample_rate!=48000 || sound.samples.len()!=2*frames { return .None }
+    let pcm = Vec.filled(frames*2,0i16)
+    for i in 0..pcm.len() { pcm[i] = (sound.samples[i]*32768.0f32).clamp(-32768.0,32767.0).to_i16() }
+    .Some(move pcm)
+}
+
+// Rebuild the reference mix once from the lossless stereo parts. The
+// rounding track accounts for master quantization after summation.
+fn unpack_song(path:str,stamp:str,frames:u64,parts:u64,jobs:std.sync.Channel<Job>,save:bool = true) -> Option<Vec<i16>>
+    needs { std.sys.Fs,std.sys.Process,auto.formats.Reader } {
+    let from = packed(path,stamp)
+    let data = try { std.sys.Fs.read_text("$from.full-layers1")? } catch { _ => return .None }
+    let index = try { std.json.decode<Layers>(data)? } catch { _ => return .None }
+    if index.stamp!=stamp || index.parts.len()!=parts || frames>43200000 { return .None }
+    let total = Vec.filled(2*frames,0.0f64)
+    for i in 0..parts {
+        if jobs.is_closed() || jobs.len()>0 { return .None }
+        let b = index.parts[i]
+        if b.first>frames || b.count>frames-b.first { return .None }
+        let pcm = Vec.filled(2*frames,0i16)
+        if b.count!=0 {
+            let .Some(x) = lossless("$from.layers1.$i.flac",b.count) else { return .None }
+            let gain = b.scale.to_f32().to_f64()
+            for k in 0..x.len() {
+                pcm[b.first*2+k] = x[k]
+                if b.audible { total[b.first*2+k] += x[k].to_f64()*gain }
+            }
+        }
+        if save && !store_mix("$path.layers1.$i",stamp,pcm) { return .None }
+    }
+    let .Some(full) = lossless("$from.rounding.flac",frames) else { return .None }
+    for i in 0..full.len() { full[i] = (total[i].to_i32()+full[i].to_i32()).to_i16() }
+    let bytes = Vec.filled(2*full.len(),0u8)
+    for i in 0..full.len() {
+        let x = (65536+full[i].to_i32()).to_u32()
+        bytes[2*i] = (x&255u32).to_u8(); bytes[2*i+1] = ((x>>8)&255u32).to_u8()
+    }
+    if std.enc.hex_32(std.crypto.sha256(bytes))!=index.digest { return .None }
+    if !save { return .Some(move full) }
+    try { std.sys.Fs.write_atomic("$path.layers1",std.bytes.of_str(data))? } catch { _ => return .None }
+    .Some(move full)
+}
+
+fn render_job(job: Job,replies: std.sync.Channel<Reply>,jobs: std.sync.Channel<Job>)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra } fails { studio.Problem } {
+    let path = job.path
+    if job.cached && job.expected!="" {
+        let data = try { std.sys.Fs.read_text("$path.lights1")? } catch { _ => "" }
+        if (try { Option.Some(std.json.decode<Shape>(data)?) } catch { _ => .None }) is .Some(shape) && shape.stamp==job.expected {
+            let _ = replies.send(Reply { serial:job.serial,stamp:job.expected.clone(),shape:.Some(move shape) })
+            return
+        }
+    }
+    let p = studio.score_file(path)?
+    let stamp = studio.version(p)
+    let from = packed(path,stamp)
+    let bundled = !job.cached && from!=""
+    if bundled && !job.warm {
+        if lossless("$from.start.flac",std.num.min(frames_of(p),192000u64)) is .Some(head) {
+            let _ = replies.send(Reply { serial:job.serial,stamp:stamp.clone(),pcm:move head,early:true })
+        }
+        if jobs.len()>0 || jobs.is_closed() { return }
+    }
+    if job.cached || bundled {
+        let data = try { std.sys.Fs.read_text("$path.lights1")? } catch { _ => "" }
+        if (try { Option.Some(std.json.decode<Shape>(data)?) } catch { _ => .None }) is .Some(shape) {
+            if shape.stamp==stamp {
+                if job.cached {
+                    let _ = replies.send(Reply { serial:job.serial,stamp:stamp.clone(),shape:.Some(move shape) })
+                    return
+                }
+                if unpack_song(path,stamp,frames_of(p),p.parts.len(),jobs) is .Some(full) {
+                    let saved = store_mix(path,stamp,full)
+                    if !job.warm {
+                        let _ = replies.send(Reply { serial:job.serial,stamp:stamp.clone(),shape:.Some(move shape),pcm:if saved { [] } else { move full } })
+                    }
+                    return
+                }
+            }
+        }
+    }
+    if jobs.is_closed() || jobs.len()>0 { return }
+    studio.all_here(p)?
+    if !job.warm && !job.cached {
+        for end in [3.9f64,18.0] {
+            if studio.seconds(p,p.length)<=end+1.0 { break }
+            let start = studio.preview(opening(p,end),0.0,.Some(end))?
+            if jobs.len()>0 || jobs.is_closed() { return }
+            let _ = replies.send(Reply { serial:job.serial,stamp:stamp.clone(),pcm:samples(start.audio,1.0),early:true })
+        }
+    }
+    let mix = studio.preview(p,0.0,.None)?
+    if jobs.is_closed() { return }
+    let pcm = samples(mix.audio,1.0)
+    let data = stamped_mix(stamp,pcm)
+    let saved = try { std.sys.Fs.write_atomic("$path.listen1",data)?; true } catch { _ => false }
+    let shape = make_shape(mix,stamp)
+    if saved {
+        shape.renderer = studio.sound_revision()
+        shape.audio_hash = std.enc.hex_32(std.crypto.sha256(data[64..]))
+        try { std.sys.Fs.write_atomic("$path.lights1",std.bytes.of_str(std.json.encode(shape)))? } catch { _ => () }
+    }
+    if !job.warm {
+        let _ = replies.send(Reply { serial:job.serial,stamp:stamp.clone(),shape:.Some(move shape),pcm:if saved { [] } else { move pcm } })
+    }
+}
+fn worker(jobs: std.sync.Channel<Job>,replies: std.sync.Channel<Reply>)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra } {
+    loop {
+        let job = try { jobs.recv()? } catch { _ => break }
+        if jobs.is_closed() || jobs.len()>0 { continue }
+        try { render_job(job,replies,jobs)? } catch { studio.Problem { message } => {
+            if !job.warm { let _ = replies.send(Reply { serial:job.serial,stamp:"",error:message.clone() }) }
+        } }
+    }
+}
+fn Player.listen(mut t: Player,path: str,p: studio.Piece,mut tracks: Vec<Recording>,now: u64) needs { std.sys.Fs,std.sys.Process,studio.Fourier } fails { studio.Problem } {
+    let stamp = studio.version(p)
+    let saved = studio.review(path,stamp,studio.Review {})?
+    t.listen_ready(path,p,mut tracks,now,stamp,source(path),saved)?
+}
+fn Player.listen_ready(mut t:Player,path:str,p:studio.Piece,mut tracks:Vec<Recording>,now:u64,stamp:str,text:str,saved:studio.Review) needs { std.sys.Fs,std.sys.Process,studio.Fourier } fails { studio.Problem } {
+    let feedback = Feedback { path:path.clone(),stamp:stamp.clone(),saved:saved.clone() }
+    let bundled = packed(path,stamp)!=""
+    // A prepared local library can use the same live faders as packaged songs.
+    if !bundled && (try { std.sys.Fs.stat("$path.listen1")?.kind==.File } catch { _ => false }) {
+        bundled = try { std.json.decode<Layers>(std.sys.Fs.read_text("$path.layers1")?)?.stamp==stamp } catch { _ => false }
+    }
+    tracks = [Recording { bundled,stream_path:path.clone(),stream_stamp:stamp.clone(),stream_frames:frames_of(p),base:p.clone(),original:stamp.clone(),source:text.clone(),path:path.clone(),pcm:[],mix:studio.score_only(p),feedback:move feedback }]
+    t.files.take = 0; t.time.now = 0.0
+    tracks[0].resume_work()?
+    t.find_draft(path)
+    t.select(tracks[0])
+    t.monitor.asked = tracks[0].bundled && t.modified
+    t.time.long = frames_of(p).to_f64()/48000.0
+    t.peaks = sketch(t.p,t.time.long)
+    t.time.now = 0.0; t.time.playing = true
+    t.listen_state.requested = true; t.listen_state.waiting = true; t.listen_state.due = now+48000000
+}
+fn Player.pump(mut t: Player,mut k: auto.look.Look,mut tracks: Vec<Recording>,jobs: std.sync.Channel<Job>,replies: std.sync.Channel<Reply>) -> bool
+    needs { auto.audio.Device,std.sys.Fs,std.sys.Env,std.sys.Process } {
+    let changed = false
+    let s = t.listen_state
+    if s.requested && k.now>=s.due && (!t.files.page || t.files.preview) {
+        let target = tracks[0].stream_stamp
+        let hit = cached(Feedback { path:t.feedback.path.clone(),stamp:target.clone() },t.p,0,1)
+        t.listen_state.ready = hit; t.listen_state.requested = false
+        t.restart = true
+        let _ = jobs.send(Job { path:t.feedback.path.clone(),serial:s.serial,cached:hit,expected:target.clone() })
+    }
+    if t.listen_state.waiting && (!t.files.page || t.files.preview) && t.work.busy=="" { k.again(8) }
+    while replies.len()>0 {
+        let r = try { replies.recv()? } catch { _ => break }
+        if r.serial!=t.listen_state.serial || tracks.is_empty() { continue }
+        if r.error!="" { if r.error==studio.AWAY { t.lacks(mut k,.Listen) } else { k.keep(r.error) }; t.listen_state.waiting = false; t.time.playing = false; t.restart = true; continue }
+        if r.stamp!=tracks[0].stream_stamp { t.listen_state.waiting = false; continue }
+        if r.shape is .Some(shape) {
+            t.use_shape(shape)
+            if tracks[0].bundled && studio.balance_map(t.p,tracks[0].base) is .Some(where) {
+                let rows:Vec<Vec<f64>> = [[] for a in t.p.parts]
+                for i in 0..std.num.min(where.len(),t.levels.len()) { if where[i]<rows.len() { rows[where[i]] = t.levels[i].clone() } }
+                t.levels = move rows
+            }
+            t.listen_state.waiting = false
+        }
+        if !t.listen_state.ready || t.listen_state.partial {
+            if t.listen_state.partial && tracks[0].bundled && !r.early {
+                t.monitor = Monitor { serial:t.monitor.serial+1,asked:t.feedback.stamp!=tracks[0].original }
+            }
+            tracks[0].pcm = r.pcm.clone()
+            // Only two in-memory buffers need an explicit stop. A switch
+            // to the file follows the device clock in the shared player.
+            if !t.audition.playing && !r.pcm.is_empty() { t.restart = true }
+            t.listen_state.ready = true; t.listen_state.partial = r.early
+        }
+        changed = true
+    }
+    // One neighbouring score at a time. The worker never retains its mix.
+    if !t.files.page && !t.listen_state.waiting && t.feedback.path!="" && t.listen_state.idle<2 {
+        if k.now<s.due+800000000 || jobs.len()>0 { k.again(250) }
+        else {
+            t.listen_state.idle += 1
+            let .Some(j) = t.files.beside(t.feedback.path,s.idle==0) else { return changed }
+            let path = t.files.list[j].path
+            let p = try { studio.read_piece(std.sys.Fs.read_text(path)?)? } catch { _ => return changed }
+            if path.ends_with(".json") && !cached(Feedback { path:path.clone(),stamp:studio.version(p) },p,0,1) {
+                let _ = jobs.send(Job { path:path.clone(),serial:0,warm:true })
+            }
+            k.again(250)
+        }
+    }
+    changed
+}
+
+fn Player.use_shape(mut t: Player,shape: Shape) {
+    if shape.contours.len()==t.threads.len() {
+        for i in 0..t.threads.len() {
+            t.threads[i].first = (studio.seconds(t.p,t.threads[i].start)*24.0).to_u64()
+            t.threads[i].envelope = shape.contours[i].clone()
+        }
+        t.light = [x.to_f32() for x in shape.light]; t.levels = shape.levels.clone()
+        t.endings()
+        t.peaks = [[shape.peaks[2*i].to_f32(),shape.peaks[2*i+1].to_f32()] for i in 0..shape.peaks.len()/2]
+    }
+}

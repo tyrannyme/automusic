@@ -1,0 +1,274 @@
+namespace studio
+
+fn butter(hz: f64, high: bool) -> Filter {
+    let w = (std.f64.PI*hz/RATE).tan()
+    let d = 1.0+w*(2.0f64.sqrt()+w)
+    let b = if high { 1.0/d } else { w*w/d }
+    Filter { b:b.to_f32().to_f64(), a1:(2.0*(w*w-1.0)/d).to_f32().to_f64(),
+        a2:((1.0-w*(2.0f64.sqrt()-w))/d).to_f32().to_f64(),high }
+}
+
+fn tone(mut x: [f32], hz: f64, high: bool) {
+    let f = butter(hz,high)
+    section(mut x,f.b.to_f32(),f.a1.to_f32(),f.a2.to_f32(),high)
+}
+
+fn amplitude(x: [f64], span: u64) -> f64 {
+    let sum = 0.0f64
+    let n = std.num.min(x.len(),span)
+    for i in 0..n { sum += x[i]*x[i] }
+    (sum/n.to_f64()).sqrt()
+}
+
+fn smooth(x: f64) -> f64 {
+    let t = x.clamp(0.0,1.0)
+    t*t*(3.0-2.0*t)
+}
+
+fn fret(note: [f64], mut rng: Noise) -> u64 {
+    let n = note[1].clamp(38.0,74.0).to_u64()
+    if rng.uniform()<0.39 {
+        let low = 38u64
+        for high in [44u64,49,54,58,63,74] {
+            if n<=high {
+                if n==low { return n+1 }
+                if n==high { return n-1 }
+                return n-1+2*((rng.raw()>>31u64)&1u64)
+            }
+            low = high+1
+        }
+    }
+    n
+}
+
+fn pluck_rng(note: [f64]) -> Noise {
+    let seed = (note[0]*960.0).round_ties_even().to_u64()*131+note[1].to_u64()*307+note[3].to_u64()
+    Noise.seed([(seed%4294967296).to_u32()])
+}
+
+fn guitar_source(raw: Recording, pitch: f64) -> Vec<f64> {
+    let end = std.num.min(raw.pcm.len()/2,(5.4*raw.rate.to_f64()).to_u64())
+    let peak = 0.0f32
+    for x in raw.pcm { peak = peak.max(x.abs()) }
+    let start = 0u64
+    for i in 0..end {
+        if raw.pcm[2*i].abs()>0.06*peak { start = std.num.max(i,raw.rate/100)-raw.rate/100; break }
+    }
+    let x = channel(resample(raw.pcm[start*2..end*2],48000,raw.rate),0)
+    tone(mut x,54.0,true)
+    if pitch>=61.0 {
+        let low = x.clone()
+        tone(mut low,if pitch>=66.0 { 2150.0 } else { 2800.0 },false)
+        for i in 0..x.len() { x[i] = 0.5*x[i]+0.5*low[i] }
+    }
+    let points = Vec.filled(x.len(),0.0f64)
+    for i in 0..x.len() { points[i] = x[i].to_f64() }
+    prefilter(mut points)
+    points
+}
+
+fn pluck(mut y: [f32], raw: [f64], s: OrchestralSample, note: [f64], dur: f64, joined: bool, mut rng: Noise) {
+    let pitch = note[1]
+    let v = note[3]
+    let r = std.f64.pow(2.0,(pitch-s.midi+(rng.normal()*1.45-s.tune)/100.0)/12.0)
+    let damp = if pitch<51.0 { 0.062 } else { 0.043 }
+    let n = (RATE*(dur+damp*6.0).min(raw.len().to_f64()/RATE/r-0.006).max(0.0)).to_u64()
+    if n==0 { return }
+    let x = Vec.filled(n,0.0f32)
+    for i in 0..n {
+        let t = i.to_f64()/RATE
+        let pos = t+(0.00011+0.00018*v/80.0)*(1.0-(-t/0.122).exp())
+        if joined { pos += 0.006-0.00089*(1.0-(-t/0.026).exp()) }
+        x[i] = cubic(raw,pos*r*RATE)
+    }
+    tone(mut x,(3200.0+95.0*v).min(15000.0),false)
+    let low = x.clone()
+    tone(mut low,1250.0+(-220.0+510.0*rng.uniform()),false)
+    let edge = (0.35+(v-35.0)*0.011+0.055*rng.normal()).clamp(0.24,0.95)
+    if joined { edge *= 0.49 }
+    let signal = Vec.filled(n,0.0f64)
+    let attack = if joined { 0.026 } else { 0.005 }
+    for i in 0..n {
+        let mixed = low[i].to_f64()*(1.0-edge)+x[i].to_f64()*edge
+        signal[i] = mixed*(i.to_f64()/RATE/attack).min(1.0).pow(1.5)
+    }
+    let level = -23.4+linear(pitch,[38.0,45.0,52.0,57.0,62.0,68.0,74.0],[-2.0,-1.0,-0.5,0.0,0.5,-0.3,-1.5])
+    let gain = (v/64.0).pow(1.55)*db(level)/amplitude(signal,9360).max(0.002)
+    let pan = (pitch-55.0)*0.007
+    let fade = std.num.min(n,600u64)
+    for i in 0..std.num.min(n,y.len()/2) {
+        let tail = (i.to_f64()/RATE-dur).max(0.0)
+        signal[i] *= gain
+        signal[i] *= (-(tail-0.009*(1.0-(-tail/0.009).exp()))/damp).exp()
+        if i>=n-fade && fade>1 { signal[i] *= 1.0-(i+fade-n).to_f64()/(fade-1).to_f64() }
+        let l = signal[i]*(1.0-pan)
+        let r = signal[i]*(1.0+pan)
+        if i>=225 { l += 0.089*signal[i-225] }
+        if i>=307 { r += 0.10*signal[i-307] }
+        if i>=446 { l -= 0.058*signal[i-446] }
+        if i>=595 { r -= 0.066*signal[i-595] }
+        y[2*i] = (y[2*i].to_f64()+l).to_f32()
+        y[2*i+1] = (y[2*i+1].to_f64()+r).to_f32()
+    }
+}
+
+fn violin(mut y: [f32], raw: Recording, base: f64, p: Piece, part: Part, k: u64, duration: f64, origin: u64) {
+    let note = part.notes[k]
+    let pitch = note[1]
+    let on = seconds(p,note[0])
+    let end = seconds(p,note[0]+note[2])
+    let gap = if k==0 { 999.0 } else { on-seconds(p,part.notes[k-1][0]+part.notes[k-1][2]) }
+    let previous = if k==0 { pitch } else { part.notes[k-1][1] }
+    let next = if k+1<part.notes.len() { seconds(p,part.notes[k+1][0]) } else { end+999.0 }
+    let line = part.instrument=="solo-violin-legato"
+    let second = part.take==2
+    let linked = gap<0.037
+    let slur = next-end<0.037
+    let dur = if line { (if slur { next } else { end })-on } else { duration }
+    if dur<=0.0 { return }
+    let short = dur<0.32
+    let attack = if line { if linked { 0.024 } else { 0.046 } } else if short { 0.023 } else { 0.046 }
+    let early = if line { attack*0.65 } else { 0.0 }
+    let release = if !line { 0.165 } else if slur { 0.025 } else { (0.38*dur+0.036).min(0.154) }
+    let seed = if line { 611*k+pitch.to_u64()+(if second { 0u64 } else { 51697u64 }) }
+        else { (note[0]*960.0).round_ties_even().to_u64()+pitch.to_u64()*309 }
+    let rng = Noise.seed([seed.to_u32()])
+    let offset = RATE*(if line {
+        if linked { 0.25+(0.96-0.25)*rng.uniform() } else { 0.004+(0.031-0.004)*rng.uniform() }
+    } else if short { 0.10+0.38*rng.uniform() } else { 0.025*rng.uniform() })
+    let start = on
+    if line { start = on-early+(-0.004+0.008*rng.uniform())+(if second { 0.008 } else { 0.0 }) }
+    let absolute = frames(start.max(0.0))
+    let skip = frames((-start).max(0.0))+std.num.max(absolute,origin)-absolute
+    let first = std.num.max(absolute,origin)-origin
+    let detune = if line { -0.035+0.07*rng.uniform() } else { 0.0 }
+    let distance = if line {
+        if linked { (previous-pitch).clamp(-3.0,3.0) } else { 0.0 }
+    } else if gap>= -0.016 && linked { ((previous-pitch)*0.82).clamp(-2.0,2.0) } else { -0.22 }
+    let f = butter(if line { 8300.0 } else { 5700.0 },false)
+    let x = Vec.filled(frames(dur+release+early),0.0f64)
+    let cursor = 0.0f64
+    for i in 0..x.len() {
+        let t = i.to_f64()/RATE
+        let bend = if line {
+            distance*(if dur>0.32 { 0.49 } else { 0.24 })*(1.0-smooth(t/(if dur>0.32 { 0.058 } else { 0.032 })))+detune
+        } else { distance*0.31*(-t/0.021).exp() }
+        cursor += bend_ratio((pitch-base+bend)/12.0)
+        let pos = offset+cursor
+        let j = pos.to_u64()
+        let value = 0.0f64
+        if j+1<raw.pcm.len()/2 {
+            let a = raw.pcm[j*2].to_f64()
+            value = a+(raw.pcm[j*2+2].to_f64()-a)*(pos-j.to_f64())
+        }
+        x[i] = f.step(value)
+    }
+    let gain = if line {
+        0.1/amplitude(x,frames(dur+0.01)).max(0.002)*(note[3]/100.0).pow(1.55)*std.f64.pow(2.0,-(pitch-75.0).max(0.0)/47.0)
+    } else { 0.081/amplitude(x,(dur.min(0.23)*RATE).to_u64()).max(0.0001) }
+    let half = std.f64.PI*0.5
+    for i in skip..x.len() {
+        let j = (first+i-skip)*2
+        if j>=y.len() { break }
+        let t = i.to_f64()/RATE
+        let u = t-early
+        let v = x[i]*gain
+        if line {
+            v *= (half*smooth(t/attack)).sin()
+            v *= (half*smooth((u-dur+(if slur { 0.012 } else { 0.0 }))/release)).cos()
+            v *= 0.88+0.19*(std.f64.PI*(u/dur).clamp(0.0,1.0)).sin()+0.04*(5.4*u).cos()
+            y[j] = (y[j].to_f64()+v).to_f32()
+        } else {
+            v *= (half*(t/attack).min(1.0)).sin()
+            let tail = (half*((t-dur).max(0.0)/release).min(1.0)).cos()
+            v *= tail*tail
+            v *= 0.87+0.15*(std.f64.PI*(t/dur).min(1.0)).sin()
+            y[j] += v.to_f32()*(note[3]/95.0).pow(1.24).to_f32()*std.f64.pow(2.0,-(pitch-68.0).max(0.0)/32.0).to_f32()
+        }
+        y[j+1] = y[j]
+    }
+}
+
+struct Bow { points: Vec<f64>, first: f64, last: f64 }
+
+fn viola_source(raw: Recording, pitch: f64) -> Bow {
+    let x = channel(raw.pcm,0)
+    let first = 16896u64
+    let width = 4512u64
+    let period = RATE/(440.0*std.f64.pow(2.0,(pitch-69.0)/12.0))
+    let span = ((x.len().to_f64()-15120.0-first.to_f64())/period).round_ties_even()
+    let ref = x[first..first+width]
+    let best = first+1
+    let score = -1.0e10f32
+    for k in 0u64..24 {
+        let off = first+((span-23.0+k.to_f64())*period).round_ties_even().to_u64()
+        let candidate = x[off..off+width]
+        let r = dot(ref,candidate)/(norm(candidate,false)+1.0e-9)
+        if r>score { score = r; best = off }
+    }
+    for i in 0..width {
+        let t = i.to_f64()/(width-1).to_f64()
+        x[best+i] = (x[best+i].to_f64()*(1.0-t)+t*x[first+i].to_f64()).to_f32()
+    }
+    let points = Vec.filled(x.len(),0.0f64)
+    for i in 0..x.len() { points[i] = x[i].to_f64() }
+    prefilter(mut points)
+    Bow { points:move points,first:(first+width).to_f64(),last:(best+width).to_f64() }
+}
+
+fn viola(mut y: [f32], raw: Bow, base: f64, p: Piece, part: Part, k: u64, duration: f64) {
+    let note = part.notes[k]
+    let pitch = note[1]
+    let velocity = note[3]
+    let on = seconds(p,note[0])
+    let end = seconds(p,sustain(part.cc,note[0]+note[2]))
+    let gap = if k==0 { 999.0 } else { on-seconds(p,part.notes[k-1][0]+part.notes[k-1][2]) }
+    let next = if k+1<part.notes.len() { seconds(p,part.notes[k+1][0]) } else { end+999.0 }
+    let leg = gap>= -0.005 && gap<=0.096
+    let slur = next-end>= -0.005 && next-end<=0.096
+    let dur = if slur { next-on } else { duration }
+    if dur<=0.0 { return }
+    let release = if slur { 0.087 } else { 0.31 }
+    let attack = if leg { 0.081 } else { (dur*0.42).min(0.18) }
+    let seed = 1123+(note[0]*960.0).round_ties_even().to_u64()*11+pitch.to_u64()
+    let rng = Noise.seed([seed.to_u32()])
+    let rate = 4.85+(5.58-4.85)*rng.uniform()
+    let width = linear(velocity,[35.0,55.0,72.0,95.0],[6.0,14.0,21.0,24.0])*(dur/0.74).min(1.0)
+    let phase = 6.28*rng.uniform()
+    let tune = -2.6+5.2*rng.uniform()
+    let offset = RATE*(if leg { 0.14+(0.34-0.14)*rng.uniform() } else { 0.015*rng.uniform() })
+    let crest = 0.37+0.25*rng.uniform()
+    let n = frames(dur.min(60.0)+release)
+    let x = Vec.filled(n,0.0f64)
+    let vib = Vec.filled(n,0.0f64)
+    let cursor = 0.0f64
+    for i in 0..n {
+        let t = i.to_f64()/RATE
+        vib[i] = (2.0*std.f64.PI*(t*rate+0.057*(5.3*t).sin())+phase).sin()
+        let cents = width*vib[i]*smooth((t-0.08)/0.36)*(0.87+0.13*(7.0*t).sin())
+        cents += tune+2.1*(8.3*t).sin()
+        if leg { cents -= (pitch-part.notes[k-1][1]).clamp(-4.0,4.0)*12.0*(-t/0.037).exp() }
+        else { cents -= 11.0*(-t/0.061).exp() }
+        if slur { cents += (part.notes[k+1][1]-pitch).clamp(-3.0,3.0)*6.0*smooth((t-dur+0.05)/0.1) }
+        cursor += std.f64.pow(2.0,(pitch-base+cents/100.0)/12.0)
+        let pos = cursor+offset
+        if pos>=raw.last {
+            let len = raw.last-raw.first
+            pos = raw.first+((pos-raw.last)-((pos-raw.last)/len).floor()*len)
+        }
+        x[i] = cubic(raw.points,pos).to_f64()
+    }
+    let low = x.clone()
+    zero_phase(mut low,lowpass_coefficients(1520.0+velocity*8.0),1,1.0,0.0)
+    let mix = linear(velocity,[39.0,58.0,77.0],[0.29,0.50,0.74])
+    for i in 0..n { x[i] = low[i]+(x[i]-low[i])*mix }
+    let level = linear(pitch,[48.0,55.0,62.0,67.0,72.0,77.0],[0.6,0.25,0.0,-1.1,-2.1,-3.0])
+    let gain = db(-24.9+level)*(velocity/64.0).pow(1.55)/amplitude(x,frames(dur)).max(0.012)
+    let shape = [if leg { 0.88f64 } else { 0.7 },1.07,if slur { 0.9 } else { 0.58 }]
+    for i in 0..std.num.min(n,y.len()/2) {
+        let t = i.to_f64()/RATE
+        let env = (std.f64.PI*0.5*smooth(t/attack)).sin()*(std.f64.PI*0.5*smooth((t-dur)/release)).cos()*(1.0+0.026*vib[i])
+        y[2*i] += (x[i]*(linear(t/dur,[0.0,crest,1.0],shape)*env*gain)).to_f32()
+        y[2*i+1] = y[2*i]
+    }
+}

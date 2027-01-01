@@ -1,0 +1,140 @@
+namespace studio
+
+struct Args {
+    files: Vec<str> = []
+    values: Map<str,str> = Map.new<str,str>()
+    many: Map<str,Vec<str>> = Map.new<str,Vec<str>>()
+    mix: Options = Options {}
+}
+
+fn listed(names: [str], name: str) -> bool {
+    for key in names { if key==name { return true } }
+    false
+}
+
+fn argument(s: str) -> u64 fails { Problem } {
+    try { std.num.parse_u64(s)? } catch { _ => fail Problem { message:"Expected a whole number, got $s." } }
+}
+
+fn decimal(s: str) -> f64 fails { Problem } {
+    let v = try { std.num.parse_f64(s)? } catch { _ => fail Problem { message:"Expected a number, got $s." } }
+    if !v.is_finite() { fail Problem { message:"Use a finite number." } }
+    v
+}
+
+fn time_arg(s: str) -> f64 fails { Problem } {
+    let fields = std.text.split(s,":")
+    let last = fields[fields.len()-1]
+    if fields.len()>2 || last.len()==0 || !std.text.is_ascii_digit(last.byte(0)) {
+        fail Problem { message:"Write seconds like 42.5 or 0:42.5." }
+    }
+    let seconds = decimal(last)?
+    if fields.len()==2 { argument(fields[0])?.to_f64()*60.0+seconds } else { seconds }
+}
+
+fn Args.get(a: Args, key: str, fallback: str = "") -> str {
+    a.values.get(key) ?? fallback.clone()
+}
+
+fn Args.items(a: Args, key: str) -> Vec<str> {
+    a.many.get(key) ?? []
+}
+
+fn options(argv: [str]) -> Args fails { Problem } {
+    let a = Args {}
+    let cmd = argv[0]
+    let i = 1u64
+    let positional = false
+    while i<argv.len() {
+        let s = argv[i]
+        i += 1
+        if !positional && s=="--" { positional = true; continue }
+        if positional || !s.starts_with("--") { a.files.push(s.clone()); continue }
+        let pair = std.text.splitn(std.text.strip_prefix(s,"--") ?? "", "=",2)
+        let k = pair[0]
+        let passage = listed(["inspect","show","check","render","compare","audition","edit"],cmd) && listed(["start","end"],k)
+        let out = listed(["render","create","change","audition","compare"],cmd) && k=="out"
+        let render_flag = cmd=="render" && listed(["mono","stems","loop"],k)
+        let many = (cmd=="render" && listed(["solo","mute","gain","pan","instrument","ride"],k)) || (cmd=="audition" && k=="try")
+        let flag = render_flag || (cmd=="change" && k=="remove")
+        if !passage && !out && !flag && !many &&
+            !(cmd=="list" && listed(["limit","offset"],k)) &&
+            !(cmd=="render" && listed(["speed","lufs","room","mix","reverb","name"],k)) &&
+            !(cmd=="change" && listed(["pitch","velocity","length","move","at","note","part"],k)) &&
+            !(cmd=="audition" && k=="part") { fail Problem { message:"Unknown $cmd option --$k." } }
+        let v = "true"
+        if !flag {
+            if pair.len()==2 { v = pair[1].clone() }
+            else if i<argv.len() && !argv[i].starts_with("--") { v = argv[i].clone(); i += 1 }
+            else { fail Problem { message:"Give --$k a value." } }
+        } else if pair.len()==2 { fail Problem { message:"--$k takes no value." } }
+        if many {
+            let items = a.many.remove(k) ?? []
+            items.push(move v)
+            a.many.insert(k.clone(),move items)
+        } else { a.values.insert(k.clone(),move v) }
+    }
+    a.mix.start = time_arg(a.get("start","0"))?
+    if a.values.contains("end") { a.mix.end = .Some(time_arg(a.get("end"))?) }
+    if a.values.contains("lufs") { a.mix.lufs = .Some(decimal(a.get("lufs"))?) }
+    a.mix.stems = a.values.contains("stems")
+    a.mix.mono = a.values.contains("mono")
+    a.mix.looping = a.values.contains("loop")
+    a
+}
+
+fn part_number(p: Piece, s: str) -> u64 fails { Problem } {
+    let n = argument(s)?
+    if n<1 || n>p.parts.len() { fail Problem { message:"Choose part 1 to ${p.parts.len()}." } }
+    n-1
+}
+
+fn adjust(mut p: Piece, a: Args) fails { Problem } {
+    for key in ["instrument","gain","pan","ride"] {
+        for s in a.items(key) {
+            let pair = std.text.split_once(s,"=") ?? fail Problem { message:"Use PART=VALUE, e.g. 2=-3." }
+            let i = part_number(p,pair.before)?
+            let v = pair.after
+            if key=="instrument" { p.parts[i].instrument = v.clone() }
+            if key=="gain" { p.parts[i].gain += decimal(v)? }
+            if key=="pan" { p.parts[i].pan = decimal(v)? }
+            if key=="ride" {
+                let ride: Vec<Vec<f64>> = []
+                for point in std.text.split(v,",") {
+                    let fields = std.text.split_once(point,":") ?? fail Problem { message:"Use PART=SECONDS:DB,SECONDS:DB." }
+                    ride.push([decimal(fields.before)?,decimal(fields.after)?])
+                }
+                p.parts[i].ride = move ride
+            }
+        }
+    }
+    for key in ["mute","solo"] {
+        if !a.many.contains(key) { continue }
+        for part in mut p.parts { if key=="mute" { part.mute = false } else { part.solo = false } }
+        for s in a.items(key) {
+            let i = part_number(p,s)?
+            if key=="mute" { p.parts[i].mute = true } else { p.parts[i].solo = true }
+        }
+    }
+    if a.values.contains("room") { p.room = decimal(a.get("room"))? }
+    if a.values.contains("mix") { p.mix = a.get("mix") }
+    if a.values.contains("reverb") { p.reverb = .Some(a.get("reverb")) }
+    p.speed *= decimal(a.get("speed","1"))?
+    validate(p)?
+}
+
+fn pitch(s: str) -> u64 fails { Problem } {
+    if s.len()>0 && std.text.is_ascii_digit(s.byte(0)) { return argument(s)? }
+    let invalid = Problem { message:"Write a pitch like C4, F#4, Bb3 or a MIDI number." }
+    if s.len()<2 { fail invalid }
+    let base = match std.text.ascii_lower(s.byte(0)) {
+        99 => 0i64,100 => 2,101 => 4,102 => 5,103 => 7,97 => 9,98 => 11,_ => fail invalid
+    }
+    let sign = if s.byte(1)==35 { 1i64 } else if s.byte(1)==98 { -1i64 } else { 0i64 }
+    let at = if sign==0 { 1u64 } else { 2u64 }
+    let octave = try { std.num.parse_i64(s[at..])? } catch { _ => fail invalid }
+    if octave< -2 || octave>10 { fail invalid }
+    let key = (octave+1)*12+base+sign
+    if key<0 || key>127 { fail invalid }
+    key.to_u64()
+}

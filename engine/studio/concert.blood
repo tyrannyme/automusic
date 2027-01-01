@@ -1,0 +1,331 @@
+namespace studio
+
+@derive(std.Json)
+struct Take {
+    file: str
+    midi: f64 = 0.0
+    tune: f64 = 0.0
+    vel: f64
+    level: f64
+    offset: f64
+    attack: f64 = 0.0
+    release: f64 = 0.0
+    peak: f64 = 0.0
+    loopStart: f64 = 0.0
+    loopEnd: f64 = 0.0
+}
+@derive(std.Json)
+struct Desk {
+    gain: f64 = 1.0
+    steady: f64 = 0.75
+    damp: f64 = 0.0
+    samples: Vec<Take>
+}
+struct Concert {
+    sections: Map<str,Desk> = Map.new<str,Desk>()
+    sources: Map<str,ConcertSource> = Map.new<str,ConcertSource>()
+}
+struct ConcertSource {
+    pcm: Vec<f32>
+    power: Vec<f32>
+    bands: Vec<f64>
+}
+
+fn concert_name(name: str, key: f64) -> str {
+    if name!="concert-kit" { return std.text.strip_prefix(name,"concert-") ?? "" }
+    let keys = [36.0f64,38.0,49.0,51.0,59.0,76.0,80.0,81.0]
+    let names = ["bass-drum","snare","cymbal","cymbal-mallet","cymbal-stick","woodblock","triangle-muted","triangle"]
+    let j = 0u64
+    for i in 1..keys.len() { if (keys[i]-key).abs()<(keys[j]-key).abs() { j = i } }
+    names[j].clone()
+}
+
+fn zone(d: Desk, key: f64) -> f64 {
+    let root = d.samples[0].midi
+    for s in d.samples { if (s.midi-key).abs()<(root-key).abs() { root = s.midi } }
+    root
+}
+
+fn choose(d: Desk, part: Part, note: [f64]) -> (u64,u64,f64) {
+    let root = zone(d,note[1])
+    let vel = note[3]/127.0
+    let low = -1.0f64
+    let high = 2.0f64
+    for s in d.samples {
+        if s.midi!=root { continue }
+        if s.vel<=vel { low = low.max(s.vel) }
+        else { high = high.min(s.vel) }
+    }
+    if low<0.0 { low = high }
+    if high>1.0 { high = low }
+    let w = if high>low { (vel-low)/(high-low) } else { 0.0 }
+    let main = if w>=0.25 { high } else { low }
+    let other = if w>=0.25 { low } else { high }
+    let amount = if w>=0.25 { 1.0-w } else { w }
+    let turn = 0u64
+    for earlier in part.notes {
+        if earlier[0]>=note[0] { continue }
+        let alike = if part.instrument=="concert-kit" { concert_name(part.instrument,earlier[1])==concert_name(part.instrument,note[1]) }
+            else { zone(d,earlier[1])==root }
+        if alike { turn += 1 }
+    }
+    let choices: Vec<u64> = []
+    let neighbor = d.samples.len()
+    for i in 0..d.samples.len() {
+        let s = d.samples[i]
+        if s.midi!=root { continue }
+        if s.vel==main { choices.push(i) }
+        if s.vel==other && neighbor==d.samples.len() { neighbor = i }
+    }
+    (choices[turn%choices.len()],neighbor,amount)
+}
+
+fn source_frame(t: f64) -> u64 { (44100.0*t).round_ties_even().to_u64() }
+
+fn steady(mut x: [f64], row: Take, amount: f64) {
+    let hop = 882u64
+    let n = (x.len()/2+hop-1)/hop
+    let a = source_frame(row.offset)/hop
+    let b = std.num.min(n,source_frame(row.release)/hop)
+    if a>=b { return }
+    let power = Vec.filled(n,0.0f64)
+    for i in 0..x.len()/2 { power[i/hop] += (x[2*i]*x[2*i]+x[2*i+1]*x[2*i+1])*0.5 }
+    let gain = Vec.filled(n,1.0f64)
+    let weights = [0.0f64;61]
+    for i in 0u64..61 { weights[i] = (-0.5*(i*i).to_f64()/225.0).exp() }
+    for i in a..b {
+        let value = 0.0f64
+        let denom = 0.0f64
+        for k in 0u64..121 {
+            let delta = k.to_i64()-60
+            let index = ((i.to_i64()+delta+120*n.to_i64()).to_u64()%(2*n))
+            let j = if index<n { index } else { 2*n-index-1 }
+            if j<a || j>=b { continue }
+            let weight = weights[delta.abs().to_u64()]
+            value += weight*power[j]
+            denom += weight
+        }
+        gain[i] = (value/(denom*882.0)).max(1.0e-9).pow(-amount/2.0).clamp(db(-8.0),db(8.0))
+    }
+    for i in 0..x.len()/2 {
+        let t = (i.to_f64()-441.0)/882.0
+        let j = t.clamp(a.to_f64(),(b-1).to_f64()).to_u64()
+        let g = gain[j]
+        if t>=a.to_f64() && j+1<b { g += (gain[j+1]-g)*(t-j.to_f64()) }
+        x[2*i] *= g
+        x[2*i+1] *= g
+    }
+}
+
+fn clean_concert(raw: [f32], row: Take, amount: f64) -> Vec<f32> {
+    let x = Vec.filled(raw.len(),0.0f64)
+    let gain = db(-row.level)
+    for i in 0..x.len() { x[i] = raw[i].to_f64() }
+    if row.midi>=28.0 && row.midi<=108.0 {
+        let coeff = CLEAN[row.midi.to_u64()-28]
+        for j in [0u64,3u64] {
+            for c in 0u64..2 {
+                let f = Filter { b:coeff[j],a1:coeff[j+1],a2:coeff[j+2],high:true }
+                for i in 0..x.len()/2 { x[i*2+c] = f.step(x[i*2+c]) }
+            }
+        }
+    }
+    for i in 0..x.len() { x[i] *= gain }
+    if row.release>0.0 { steady(mut x,row,amount) }
+    let y = Vec.filled(raw.len(),0.0f32)
+    for i in 0..x.len() { y[i] = x[i].to_f32() }
+    y
+}
+
+fn concert(p: Piece, packs: [Pack]) -> Concert needs { std.sys.Fs, std.sys.Env,std.sys.Process, auto.formats.Reader, Fourier } fails { Problem } {
+    let needed = false
+    for part in p.parts { if part.instrument.starts_with("concert-") { needed = true } }
+    if !needed { return Concert {} }
+    let sections = try { std.json.decode<Map<str,Desk>>(std.sys.Fs.read_text("${data_path()?}/maps/concert.json")?)? }
+        catch { _ => fail Problem { message:"Cannot load maps/concert.json." } }
+    let grid = concert_grid()
+    let sources = Map.new<str,ConcertSource>()
+    let archives: Vec<zip.Archive> = []
+    let bank = pack("concert",packs)?
+    for part in p.parts {
+        if part.mute || !part.instrument.starts_with("concert-") { continue }
+        for note in part.notes {
+            if note.len()<4 { fail Problem { message:"Expected four note values." } }
+            let name = concert_name(part.instrument,note[1])
+            if sections.get_view(name) is .Some(d) {
+                let (i,j,w) = choose(d,part,note)
+                for k in [i,j] {
+                    let row = d.samples[k]
+                    if sources.contains(row.file) || (k!=i && w<=0.02) { continue }
+                    let data = member(bank,row.file,mut archives)?
+                    let decoded = try { auto.formats.stereo(.Flac,data,44100*120)? }
+                        catch { _ => fail Problem { message:"Cannot decode ${row.file}." } }
+                    let x = clean_concert(decoded.samples,row,d.steady)
+                    sources.insert(row.file.clone(),brightness(move x,row,grid))
+                }
+            }
+        }
+    }
+    Concert { sections:move sections,sources:move sources }
+}
+
+// Match the SkylakeX float32 sum used by the pinned NumPy wheel.
+// Explicit lanes keep the reduction tree stable on other CPUs.
+fn dot(a: [f32], b: [f32]) -> f32 {
+    let full = a.len()/64*64
+    let at = a.len()/32*32
+    let lanes = [0.0f32;64]
+    for i in 0..full { lanes[i%64] = a[i].fma(b[i],lanes[i%64]) }
+    let half = [0.0f32;32]
+    for i in 0u64..32 {
+        let j = i/8*16+i%8
+        half[i] = lanes[j]+lanes[j+8]
+        if full<at { half[i] = a[full+i].fma(b[full+i],half[i]) }
+    }
+    let eight = [0.0f32;8]
+    for i in 0u64..8 { eight[i] = half[i]+half[i+8]+half[i+16]+half[i+24] }
+    for i in 0u64..4 { eight[i] += eight[i+4] }
+    let sum = ((eight[0]+eight[1])+(eight[2]+eight[3])).to_f64()
+    for i in at..a.len() { sum += (a[i]*b[i]).to_f64() }
+    sum.to_f32()
+}
+// NumPy's norm uses physical order. sosfilt produces planar audio,
+// while the tiled loop and unfiltered percussion are interleaved.
+fn norm(a: [f32], planar: bool) -> f32 {
+    if !planar { return dot(a,a).sqrt() }
+    let x = Vec.filled(a.len(),0.0f32)
+    for i in 0..a.len() { x[i] = a[2*(i%(a.len()/2))+i/(a.len()/2)] }
+    dot(x,x).sqrt()
+}
+
+priv fn cross(mut y: [f32], a: [f32], b: [f32], first_planar: bool, second_planar: bool) {
+    let alike = dot(a,b)/(norm(a,first_planar)*norm(b,second_planar)).max(1.0e-12)
+    let n = y.len()/2
+    for i in 0..n {
+        let w = ramp(i,n,0.0,1.0)
+        w = w*w*(3.0-2.0*w)
+        let s = 1.0-w
+        let divisor = (s*s+w*w+2.0*alike*w*s).sqrt()
+        for c in 0u64..2 {
+            let j = 2*i+c
+            y[j] = (a[j]*s+b[j]*w)/divisor
+        }
+    }
+}
+
+fn held(x: [f32], row: Take, start: u64, n: u64) -> Vec<f32> {
+    let a = source_frame(row.loopStart)
+    let b = source_frame(row.loopEnd)
+    let seam = source_frame(0.35)
+    if start+n<=b-seam { return x[2*start..2*(start+n)].to_vec() }
+    let y = Vec.filled(2*n,0.0f32)
+    let join = Vec.filled(2*seam,0.0f32)
+    cross(mut join,x[2*(b-seam)..2*b],x[2*(a-seam)..2*a],row.midi!=0.0,row.midi!=0.0)
+    let played = std.num.max(start,b-seam)-start
+    for i in 0..played*2 { y[i] = x[2*start+i] }
+    for i in 2*played..2*n {
+        let k = (i-2*played)%(2*(b-a))
+        y[i] = if k<join.len() { join[k] } else { x[(a-seam)*2+k] }
+    }
+    y
+}
+
+fn ended(y: [f32], x: [f32], row: Take, start: u64) -> Vec<f32> {
+    let n = std.num.min(source_frame(0.06),y.len()/4)
+    let at = source_frame(row.release)-n
+    let gap = std.num.min(x.len()/2-at-n,source_frame(0.012))
+    let last = y[y.len()-2*n..]
+    let near = x[2*at..2*(at+n+gap)]
+    let power = Vec.filled(n+gap+1,0.0f64)
+    for k in 0..n+gap {
+        let a = near[2*k]
+        let b = near[2*k+1]
+        power[k+1] = power[k]+((a*a).to_f64()+(b*b).to_f64())
+    }
+    let best = -1.0e30f64
+    let pos = 0u64
+    for k in 0..gap+1 {
+        let fit = dot(last,near[2*k..2*(k+n)]).to_f64()/(power[k+n]-power[k]+1.0e-9).sqrt()
+        if fit>best { best = fit; pos = k }
+    }
+    let tail = x[2*(at+pos)..].to_vec()
+    let planar = row.midi!=0.0 && start+y.len()/2+source_frame(0.35)<=source_frame(row.loopEnd)
+    let scale = (norm(last,planar)/norm(tail[..2*n],row.midi!=0.0).max(1.0e-9)).min(1.3)
+    for i in 0..tail.len() { tail[i] *= scale }
+    let off = y.len()-2*n
+    let result = Vec.filled(off+tail.len(),0.0f32)
+    for i in 0..off { result[i] = y[i] }
+    cross(mut result[off..off+2*n],last,tail[..2*n],planar,row.midi!=0.0)
+    for i in 2*n..tail.len() { result[off+i] = tail[i] }
+    result
+}
+
+// The best rational with denominator at most 500, like Fraction.limit_denominator.
+fn ratio(step: f64) -> (u64,u64) {
+    let up = 1u64
+    let down = 1u64
+    let error = 1.0e10f64
+    for i in 1u64..501 {
+        let j = (i.to_f64()*step).round_ties_even().to_u64()
+        let e = (j.to_f64()/i.to_f64()-step).abs()
+        if e<error { error = e; up = i; down = j }
+    }
+    (up,down)
+}
+
+fn concert_note(bank: Concert, part: Part, note: [f64], dur: f64) -> Vec<f32> needs { Fourier } {
+    let name = concert_name(part.instrument,note[1])
+    if bank.sections.get_view(name) is .Some(d) {
+        let (i,j,amount) = choose(d,part,note)
+        let row = d.samples[i]
+        if bank.sources.get_view(row.file) is .Some(sound) {
+            let step = 44100.0f64/RATE
+            if row.midi!=0.0 { step *= std.f64.pow(2.0,(note[1]-row.midi-row.tune/100.0)/12.0) }
+            let secs = dur.max(0.05)
+            let n = (secs*RATE*step).round_ties_even().to_u64()
+            let start = source_frame(row.offset)
+            let quiet = 0u64
+            let fade = 0.001f64
+            let x = if row.release>0.0 {
+                let late = row.attack-(0.2*secs).clamp(0.05,0.16)
+                start += source_frame(late.max(0.0))
+                fade = if late>0.0 { 0.02 } else { 0.004 }
+                ended(held(sound.pcm,row,start,n),sound.pcm,row,start)
+            } else {
+                if row.peak>0.0 {
+                    let peak = source_frame(row.peak)
+                    if n>peak { quiet = ((n-peak).to_f64()/step).round_ties_even().to_u64(); start = 0 }
+                    else { start = peak-n }
+                    fade = 0.1
+                }
+                sound.pcm[2*start..].to_vec()
+            }
+            if i!=j && amount>0.02 {
+                if bank.sources.get_view(d.samples[j].file) is .Some(other) {
+                    colour(mut x,concert_taps(sound,other,amount,j>i))
+                }
+            }
+            let (up,down) = ratio(step)
+            let cap = std.num.min(x.len()/2,((secs+4.9)*RATE*step).round_ties_even().to_u64())
+            let shifted = polyphase(x[..2*cap],up,down,40,8.0,0.95)
+            let level = (db(if row.release>0.0 { -25.2 } else { -24.2 })*std.f64.pow(note[3]/67.0,1.48)*d.gain).to_f32()
+            let count = shifted.len()/2+quiet
+            let width = std.num.min(count,if count.to_f64()/RATE>secs+4.9-0.1 { 72000u64 } else { 960u64 })
+            let out = Vec.filled(count*2,0.0f32)
+            for k in quiet..count {
+                let t = k.to_f64()/RATE
+                let amp = ((t-quiet.to_f64()/RATE)/fade).clamp(0.0,1.0)
+                let damp = if d.damp>0.0 { (-4.3*(t-secs).max(0.0)/d.damp).exp() } else { 1.0 }
+                for c in 0u64..2 {
+                    let v = shifted[2*(k-quiet)+c]*level
+                    v = (v.to_f64()*amp).to_f32()
+                    if d.damp>0.0 { v = (v.to_f64()*damp).to_f32() }
+                    if k>=count-width { v = (v.to_f64()*(1.0-(k+width-count).to_f64()*(1.0/(width-1).to_f64()))).to_f32() }
+                    out[k*2+c] = v
+                }
+            }
+            return out
+        }
+    }
+    []
+}

@@ -1,0 +1,94 @@
+namespace studio
+
+// The reference uses a different summation for a single vector than
+// for a matrix. Keep that order independent of the host CPU. In particular,
+// 262 features end with separate groups of four and two products.
+fn matvec(x: [f32], w: [f32], mut y: [f32]) {
+    let n = y.len()
+    let lead = (n%16)/4*4
+    let end = n/4*4
+    for j in 0..lead {
+        let sum = 0.0f32
+        for k in 0..x.len()/8 {
+            let a = 0.0f32
+            let b = 0.0f32
+            for d in 0u64..4 {
+                let i = k*8+2*d
+                a = x[i].fma(w[i*n+j],a)
+                b = x[i+1].fma(w[(i+1)*n+j],b)
+            }
+            sum += a+b
+        }
+        y[j] = sum
+    }
+    for j in end..n {
+        let sum = 0.0f32
+        for i in 0..x.len() { sum = x[i].fma(w[i*n+j],sum) }
+        y[j] = sum
+    }
+    let base = 0u64
+    while base<x.len() {
+        let left = x.len()-base
+        let width = if left>=8 { 8u64 } else if left>=4 { 4u64 } else { left }
+        let j = lead
+        while j<end {
+            let a = std.simd.f32x8.splat(0.0)
+            let b = a
+            for i in base..base+width {
+                let v = std.simd.f32x8.splat(x[i])
+                a = std.simd.f32x8.fma(v,std.simd.f32x8.load_slice(w,i*n+j),a)
+                b = std.simd.f32x8.fma(v,std.simd.f32x8.load_slice(w,i*n+j+8),b)
+            }
+            std.simd.f32x8.store_slice(std.simd.f32x8.add(a,std.simd.f32x8.load_slice(y,j)),mut y,j)
+            std.simd.f32x8.store_slice(std.simd.f32x8.add(b,std.simd.f32x8.load_slice(y,j+8)),mut y,j+8)
+            j += 16
+        }
+        base += width
+    }
+}
+
+// Four rows share each loaded weight vector. Keep a single FMA chain
+// per output feature, including the short last row and column tiles.
+fn matmul(x: [f32], w: [f32], mut y: [f32], k: u64) {
+    let m = x.len()/k
+    let n = w.len()/k
+    let rows = m/4*4
+    let cols = n/16*16
+    for row in 0..rows/4 {
+        let i = row*4
+        for col in 0..cols/16 {
+            let j = col*16
+            let a = std.simd.f32x8.splat(0.0)
+            let b = a; let c = a; let d = a
+            let e = a; let f = a; let g = a; let h = a
+            for p in 0..k {
+                let l = std.simd.f32x8.load_slice(w,p*n+j)
+                let r = std.simd.f32x8.load_slice(w,p*n+j+8)
+                let v = std.simd.f32x8.splat(x[i*k+p])
+                a = std.simd.f32x8.fma(v,l,a); b = std.simd.f32x8.fma(v,r,b)
+                v = std.simd.f32x8.splat(x[(i+1)*k+p])
+                c = std.simd.f32x8.fma(v,l,c); d = std.simd.f32x8.fma(v,r,d)
+                v = std.simd.f32x8.splat(x[(i+2)*k+p])
+                e = std.simd.f32x8.fma(v,l,e); f = std.simd.f32x8.fma(v,r,f)
+                v = std.simd.f32x8.splat(x[(i+3)*k+p])
+                g = std.simd.f32x8.fma(v,l,g); h = std.simd.f32x8.fma(v,r,h)
+            }
+            std.simd.f32x8.store_slice(a,mut y,i*n+j)
+            std.simd.f32x8.store_slice(b,mut y,i*n+j+8)
+            std.simd.f32x8.store_slice(c,mut y,(i+1)*n+j)
+            std.simd.f32x8.store_slice(d,mut y,(i+1)*n+j+8)
+            std.simd.f32x8.store_slice(e,mut y,(i+2)*n+j)
+            std.simd.f32x8.store_slice(f,mut y,(i+2)*n+j+8)
+            std.simd.f32x8.store_slice(g,mut y,(i+3)*n+j)
+            std.simd.f32x8.store_slice(h,mut y,(i+3)*n+j+8)
+        }
+    }
+    for i in 0..m {
+        let start = if i<rows { cols } else { 0u64 }
+        for j in start..n {
+            let a = 0.0f32
+            for p in 0..k { a = x[i*k+p].fma(w[p*n+j],a) }
+            y[i*n+j] = a
+        }
+    }
+}

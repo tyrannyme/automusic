@@ -1,0 +1,14 @@
+#!/bin/bash
+# Stage the shared TypeScript runner and its notices next to the command.
+set -euo pipefail
+archive=$(realpath "${1:?Pass script-linux-0.1.2.tar.zst}")
+case ${archive##*/} in
+    script-linux-0.1.2.tar.zst) hash=385a19a09837bcfd4fed1b97d849ade1d45655eb921bf886672181b32366dbf2 ;;
+    script-win64-0.1.0.tar.zst) hash=f89cbc0b4d66bc3225d1cecdf99590701a893f45382786295fbc8117e4721164 ;;
+    *) echo "Choose the shared runner archive for Linux or Windows." >&2; exit 1 ;;
+esac
+echo "$hash  $archive" | sha256sum -c -
+cd "$(dirname "$0")/.."
+dest=${2:-build/data}
+mkdir -p "$dest"
+tar xf "$archive" --no-same-permissions -C "$dest"

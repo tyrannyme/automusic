@@ -1,0 +1,146 @@
+[
+  {
+    "name": "piano",
+    "about": "Concert grand, 30 notes at 10 strengths",
+    "file": "piano-2.zip",
+    "size": 49693623,
+    "sha256": "b5956a248993099c079bf407beda4b54f031c04e086bc3eed373b72db36df15a",
+    "licence": "LicenseRef-Public-Domain",
+    "credits": "Piano: Salamander Grand Piano V3 by Alexander Holm, https://archive.org/details/SalamanderGrandPianoV3"
+  },
+  {
+    "name": "orchestra",
+    "about": "Strings, winds, brass, harp, mallets and percussion",
+    "file": "orchestra-1.zip",
+    "size": 6514367,
+    "sha256": "81613dc4bec7fa0fb313b82691e861d53d08daf08f62e379da33362c1a351aae",
+    "licence": "CC0-1.0",
+    "credits": "Orchestra: VSCO 2 CE by Versilian Studios, https://github.com/sgossner/VSCO-2-CE, edited by Marian Becher for tiny-orchestra, https://www.npmjs.com/package/tiny-orchestra"
+  },
+  {
+    "name": "acoustic-guitar",
+    "about": "Steel-string guitar, every note from D2 to D5",
+    "file": "acoustic-guitar-2.zip",
+    "size": 8176629,
+    "sha256": "9ede6b69edf3e0b1410d6fe7e3f91f27ad654c841047914806edd5865650468b",
+    "licence": "LicenseRef-Iowa-MIS",
+    "credits": "Acoustic guitar: Brian Penkrot, University of Iowa Electronic Music Studios, https://theremin.music.uiowa.edu/MISguitar.html"
+  },
+  {
+    "name": "solo-viola",
+    "about": "Solo viola, every note from C3 to F5 at two strengths",
+    "file": "solo-viola-1.zip",
+    "size": 1911221,
+    "sha256": "daf13c17d2321d50c78d0782a467a1fe95b307345fd53b92150f250a06c7fd2d",
+    "licence": "LicenseRef-Iowa-MIS",
+    "credits": "Solo viola: Manuel Tabora, University of Iowa Electronic Music Studios, https://theremin.music.uiowa.edu/MISviola2012.html"
+  },
+  {
+    "name": "solo-violin",
+    "about": "Solo violin with vibrato",
+    "file": "solo-violin-1.zip",
+    "size": 559490,
+    "sha256": "39ed93c0d59450ded0210fcf53dc9786d456fcb5161c9512546c137bbbb65b51",
+    "licence": "CC0-1.0",
+    "credits": "Solo violin: VSCO 2 CE by Versilian Studios, https://github.com/sgossner/VSCO-2-CE"
+  },
+  {
+    "name": "electric-bass",
+    "about": "Fingered electric bass",
+    "file": "electric-bass-2.zip",
+    "size": 292047,
+    "sha256": "34c2920b3390cbb85ac044f78c3bbff79fac58a93007de1219e9408df87104a6",
+    "licence": "CC0-1.0",
+    "credits": "Electric bass: Pastabass, recorded by Space Coyote for Karoryfer Samples, https://github.com/sfzinstruments/karoryfer.pastabass"
+  },
+  {
+    "name": "electric-guitar",
+    "about": "Clean electric guitar",
+    "file": "electric-guitar-2.zip",
+    "size": 276509,
+    "sha256": "70e48960e730ac2cb14d197d8fb241364a02bf0e1b990539c2ce1c9645dfa384",
+    "licence": "CC0-1.0",
+    "credits": "Electric guitar: Emilyguitar by D. Smolken, Karoryfer Samples, https://github.com/sfzinstruments/karoryfer.emilyguitar"
+  },
+  {
+    "name": "vibraphone",
+    "about": "Vibraphone with hard mallets",
+    "file": "vibraphone-1.zip",
+    "size": 701242,
+    "sha256": "ca7462e1d9d0c0ee931d7fd20d118105e18a03f9fbba50fe0bb8979ae9f1f499",
+    "licence": "CC0-1.0",
+    "credits": "Vibraphone: Versilian Community Sample Library, https://github.com/sgossner/VCSL"
+  },
+  {
+    "name": "upright-bass",
+    "about": "Plucked double bass",
+    "file": "upright-bass-1.zip",
+    "size": 607728,
+    "sha256": "b89f3eea6a5a519b958f2b2cabd3da1256f2ae594e7dd80048bac9aa6d6f6d57",
+    "licence": "CC0-1.0",
+    "credits": "Upright bass: VSCO 2 CE by Versilian Studios, https://github.com/sgossner/VSCO-2-CE"
+  },
+  {
+    "name": "jazz-kit",
+    "about": "Small acoustic drum kit",
+    "file": "jazz-kit-1.zip",
+    "size": 1558707,
+    "sha256": "befca28cf99e1af69aea6bd36817077c69c5a73512a986c57b30312479091edd",
+    "licence": "CC0-1.0",
+    "credits": "Drums: Virtuosity Drums by Austin McMahon, Versilian Studios and Karoryfer Samples, https://github.com/sfzinstruments/virtuosity_drums"
+  },
+  {
+    "name": "rock-kit",
+    "about": "Loud acoustic drum kit",
+    "file": "rock-kit-2.zip",
+    "size": 952133,
+    "sha256": "943846ef8149924f9ceb0b532e736e4aeefb4ff91c05116ded1f49800c72797d",
+    "licence": "LicenseRef-Public-Domain",
+    "credits": "Rock kit: Big Rusty Drums by Karoryfer Samples, https://github.com/sfzinstruments/karoryfer.big-rusty-drums, and Salamander Drumkit by Alexander Holm, https://archive.org/details/SalamanderDrumkit"
+  },
+  {
+    "name": "cabinets",
+    "about": "Guitar speaker responses for the `cabinet` setting",
+    "file": "cabinets-1.zip",
+    "size": 750982,
+    "sha256": "dfb024d321c5317fd3c5ce823536806c31dba20882eb068a318c1591b33c15c8",
+    "licence": "GPL-3.0",
+    "credits": "Guitar speakers: responses from BYOD by Chowdhury DSP, https://github.com/Chowdhury-DSP/BYOD, and Proteus by GuitarML, https://github.com/GuitarML/Proteus"
+  },
+  {
+    "name": "concert",
+    "about": "The orchestra at full quality: stereo, every dynamic and take",
+    "file": "concert-1.zip",
+    "size": 467663234,
+    "sha256": "babb78e016c61e3e63f7167b137af4e29c12fb1cfa37ecfb1c0f1144c2161988",
+    "licence": "CC0-1.0",
+    "credits": "Orchestra from VSCO 2 Community Edition by Sam Gossner, Simon Dalzell, Versilian Studios and contributors, https://github.com/sgossner/VSCO-2-CE"
+  },
+  {
+    "name": "neural-players",
+    "about": "What the neural soloists learned: how a player bends each note",
+    "file": "neural-players-1.zip",
+    "size": 16758086,
+    "sha256": "f0d5f69861403ccab45373d272568a545d74974cd0be7b44cdf2612268aa6416",
+    "licence": "Apache-2.0",
+    "credits": "Neural soloists: MIDI-DDSP by Yusong Wu and others at Google Magenta, https://github.com/magenta/midi-ddsp, trained on the URMP recordings by the University of Rochester, https://doi.org/10.5061/dryad.ng3r749"
+  },
+  {
+    "name": "church",
+    "about": "How a church answers, for the `church` rooms",
+    "file": "church-2.zip",
+    "size": 556897,
+    "sha256": "2aba01bac0da176039398b618a91cbf3d94e090f20070fdaa2d4055925a1aaea",
+    "licence": "CC0-1.0",
+    "credits": "Church: St Andrew's Cathedral, Sydney, recorded by brookerman, https://freesound.org/people/brookerman/sounds/394234/"
+  },
+  {
+    "name": "harpsichord",
+    "about": "French harpsichord in stereo, sustains and damper releases",
+    "file": "harpsichord-1.zip",
+    "size": 5773765,
+    "sha256": "5b43481b6a4154f84394817ab33f749e899f8371f6e19b35ebab6f65ce624a96",
+    "licence": "CC0-1.0",
+    "credits": "Harpsichord: Versilian Community Sample Library, https://github.com/sgossner/VCSL"
+  }
+]

@@ -1,0 +1,22 @@
+namespace studio
+
+test "NumPy PCG64 and Ziggurat, including rejection draws" {
+    let rng0 = Noise.seed([154123])
+    assert rng0.uniform()==0.24797289399672595
+    assert rng0.normal()==0.6823813424399374
+    for _ in 0u64..100 { let _ = rng0.normal() }
+    assert rng0.normal()==-0.6042751963957308
+    for _ in 0u64..20000 { let _ = rng0.normal() }
+    assert rng0.normal()==-1.5111726272789843
+    for _ in 0u64..100000 { let _ = rng0.normal() }
+    assert rng0.normal()==0.15197104031848901
+    let rng1 = Noise.seed([4, 3, 61, 1500])
+    assert rng1.uniform()==0.3386666463997683
+    assert rng1.normal()==-0.1392125452654697
+    for _ in 0u64..100 { let _ = rng1.normal() }
+    assert rng1.normal()==-1.4750687801476692
+    for _ in 0u64..20000 { let _ = rng1.normal() }
+    assert rng1.normal()==-0.2779016804244118
+    for _ in 0u64..100000 { let _ = rng1.normal() }
+    assert rng1.normal()==1.3358004113926625
+}

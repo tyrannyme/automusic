@@ -1,0 +1,78 @@
+namespace studio
+
+pub shareable extern service Fourier {
+    fn spectrum_exp(mut x: [f64]) = "am_spectrum_exp"
+    fn transform64(mut x: [f64], forward: bool) -> bool = "am_fft64"
+    fn transform(mut x: [f32], forward: bool) -> bool = "am_fft"
+}
+
+test "FFT real packed layout" {
+    provide { Fourier } {
+        let data = [0.0f32,1.0,0.0,0.0]
+        assert Fourier.transform(mut data,true)
+        assert data[0]==1.0 && data[1]==0.0 && data[2]== -1.0 && data[3]== -1.0
+    }
+}
+
+// SciPy uses a 2/3/5-smooth length for unblocked real transforms.
+fn fast_length(n: u64) -> u64 {
+    let best = n*2
+    let five = 1u64
+    while five<best {
+        let three = five
+        while three<best {
+            let len = three
+            while len<n { len *= 2 }
+            best = std.num.min(best,len)
+            three *= 3
+        }
+        five *= 5
+    }
+    best
+}
+
+// SciPy's overlap-add block sizes for the fixed reverberation tails.
+fn room_block(n: u64) -> u64 {
+    match n {
+        6200 => 80640,
+        2048 => 24192,
+        24480 => 354294,
+        43680 => 660000,
+        41280 => 620928,
+        240000 => 4064256,
+        144000 => 2357586,
+        168000 => 2778300,
+        _ => 0
+    }
+}
+
+fn convolve(x: [f32], h: [f32]) -> Vec<f32> needs { Fourier } {
+    let block = room_block(h.len())
+    let n = if block>0 && block<x.len() { block } else { fast_length(x.len()+h.len()-1) }
+    let stride = n-h.len()+1
+    let impulse = Vec.filled(n,0.0f32)
+    for i in 0..h.len() { impulse[i] = h[i] }
+    assert Fourier.transform(mut impulse,true)
+    let y = Vec.filled(x.len(),0.0f32)
+    let data = Vec.filled(n,0.0f32)
+    let start = 0u64
+    while start<x.len() {
+        let count = std.num.min(stride,x.len()-start)
+        for i in 0..count { data[i] = x[start+i] }
+        for i in count..n { data[i] = 0.0 }
+        assert Fourier.transform(mut data,true)
+        data[0] *= impulse[0]
+        for k in 1..(n+1)/2 {
+            let i = 2*k-1
+            let a = data[i]
+            let b = data[i+1]
+            data[i] = a.fma(impulse[i],-b*impulse[i+1])
+            data[i+1] = a.fma(impulse[i+1],b*impulse[i])
+        }
+        if n%2==0 { data[n-1] *= impulse[n-1] }
+        assert Fourier.transform(mut data,false)
+        for i in 0..std.num.min(n,x.len()-start) { y[start+i] += data[i] }
+        start += stride
+    }
+    y
+}

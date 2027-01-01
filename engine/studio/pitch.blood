@@ -1,0 +1,37 @@
+namespace studio
+
+// Base-two path of NumPy 2.5.5 svml_z0_pow_d_ha.s, Copyright (C) 2023
+// Intel Corporation, BSD-3-Clause. See ../NUMPY-LICENSE.txt.
+// A cumulative sample position is sensitive even to one ulp of pitch.
+const OCTAVE: [f64;16] = [1.0, 1.0442737824274138, 1.0905077326652577, 1.1387886347566916, 1.189207115002721, 1.241857812073484, 1.2968395546510096, 1.3542555469368927, 1.4142135623730951, 1.4768261459394993, 1.5422108254079407, 1.6104903319492543, 1.681792830507429, 1.7562521603732995, 1.8340080864093424, 1.9152065613971474]
+const RESIDUE: [f64;16] = [0.0, 8.189317638195515e-17, -2.7939114859515733e-17, 7.826573258636076e-17, 3.3484623336251524e-17, 3.750854201303127e-17, 1.9572585293112036e-17, 5.68648095791174e-17, -6.835808657661922e-17, -2.3591094770850053e-17, 5.1548301170786783e-17, 1.5341410053603723e-17, 4.875160526227062e-17, 1.685487290628973e-17, 1.790126907604513e-17, -5.545065618639427e-17]
+
+fn bend_ratio(x: f64) -> f64 {
+    octave_ratio(x,0.0)
+}
+
+fn octave_ratio(x: f64, low: f64) -> f64 {
+    let step = (16.0*x).floor()
+    let octave = x.floor()
+    let i = (step-16.0*octave).to_u64()
+    let r = (x-step/16.0)+low
+    let a = 0.00015741120548571732f64.fma(r,0.0013330645434141127)
+    let b = 0.009618141545265708f64.fma(r,0.0555041083923959)
+    let d = 0.24022650696194106f64.fma(r,0.6931471805599342)
+    let correction = a.fma(r*r,b).fma(r*r,d).fma(r,RESIDUE[i])
+    correction.fma(OCTAVE[i],OCTAVE[i])*std.f64.pow(2.0,octave)
+}
+
+// NumPy sums eight lanes per leaf before combining the two subtrees.
+fn sum_squares(x: [f64]) -> f64 {
+    if x.len()>128 {
+        let mid = x.len()/16*8
+        return sum_squares(x[..mid])+sum_squares(x[mid..])
+    }
+    let a = [0.0f64;8]
+    let end = x.len()/8*8
+    for j in 0..end { a[j%8] += x[j]*x[j] }
+    let total = ((a[0]+a[1])+(a[2]+a[3]))+((a[4]+a[5])+(a[6]+a[7]))
+    for j in end..x.len() { total += x[j]*x[j] }
+    total
+}

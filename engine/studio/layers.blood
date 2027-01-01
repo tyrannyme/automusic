@@ -1,0 +1,70 @@
+namespace studio
+
+// For live monitoring only. Reuse the master envelope of the last exact
+// balance. Reverb is linear, so a part can carry its own room tail.
+pub struct LayerPlan { score:Piece, library:Library, options:Options, bus:Vec<f32>, pub room:[f64;2] = [0.0,0.0] }
+
+pub fn monitor_layers<T>(p:Piece,looping:bool,queue:std.sync.Channel<T>) -> LayerPlan
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra } fails { Problem } {
+    let o = Options { looping }
+    let w = window(p,o)?
+    let all = p.clone()
+    let solo = false
+    for a in mut all.parts { solo = solo || a.solo; a.mute = false; a.solo = false }
+    let c = catalog()?
+    expand_score(mut c,all)?
+    let lib = prepare(all,banks(c,all)?)?
+    let _ = check_instruments(all,lib)?
+    // Two passes keep memory independent of the number of instruments.
+    let dry = Vec.filled(w.span*2,0.0f32)
+    let peak = 0.0f32
+    for a in p.parts {
+        if queue.is_closed() || queue.len()>0 { fail Problem { message:"Live preparation superseded." } }
+        if a.mute || (solo && !a.solo) { continue }
+        let x = track(lib,p,a,w.start,w.span)
+        for i in 0..dry.len() { dry[i] += x[i] }
+    }
+    for x in dry { peak = peak.max(x.abs()) }
+    let free = [0.0f64,0.0]
+    let bus = if peak<1.0e-6 { Vec.filled(w.count*2,1.0f32) } else {
+        let mix = finish_mix(p,lib,o,w,move dry,[],false,true)?
+        free = mix.room
+        move mix.bus
+    }
+    LayerPlan { score:p.clone(),library:move lib,options:o,bus:move bus,room:free }
+}
+
+// Preserve both channels of the original instrument. Hard pans have no
+// recoverable opposite channel, so prepare those centered for the fader.
+pub fn LayerPlan.part(plan:LayerPlan,index:u64) -> (Vec<i16>,f64,f64)
+    needs { std.tasks.Tasks,Fourier } fails { Problem } {
+    let p = plan.score
+    let w = window(p,plan.options)?
+    let a = p.parts[index].clone()
+    a.mute = false; a.solo = false
+    if a.pan.abs()==100.0 { a.pan = 0.0 }
+    let x = track(plan.library,p,a,w.start,w.span)
+    if p.room!=0.0 {
+        let wet = room(p,plan.library,x)?
+        for i in 0..x.len() { x[i] += wet[i] }
+    }
+    let y = cut(x,w,plan.options.looping)
+    if p.mix!="rock" { fade(mut y,2,plan.options) }
+    let scale = 0.000000001f32
+    for i in 0..y.len() {
+        y[i] *= plan.bus[i]
+        scale = scale.max(y[i].abs())
+    }
+    let out = Vec.filled(y.len(),0i16)
+    for i in 0..y.len() { out[i] = (y[i].to_f64()/scale.to_f64()*32767.0).round_ties_even().to_i16() }
+    (move out,scale.to_f64(),a.pan)
+}
+
+pub fn live_gain(a:Part,solo:bool,base:f64,pan:f64,scale:f64) -> [f32;2] {
+    if a.mute || (solo && !a.solo) { return [0.0f32,0.0] }
+    let level = scale*db(a.gain-base)
+    if a.pan==pan { return [level.to_f32(),level.to_f32()] }
+    let angle = (a.pan+100.0)*std.f64.PI/400.0
+    let start = (pan+100.0)*std.f64.PI/400.0
+    [(level*angle.cos()/start.cos()).to_f32(),(level*angle.sin()/start.sin()).to_f32()]
+}

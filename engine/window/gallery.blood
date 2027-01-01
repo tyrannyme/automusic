@@ -1,0 +1,115 @@
+namespace window
+
+const KEYS: [u64;8] = [72,71,69,67,65,64,62,60]
+const KEY_NAMES: [str;8] = ["C5","B4","A4","G4","F4","E4","D4","C4"]
+const COLORS: [u32;8] = [0xffcb71,0xff9f44,0xff6959,0xee518c,0xb97afa,0x7581ff,0x47b1ff,0x39d8c4]
+const STRING: u32 = 61; const TRY: u32 = 62; const WRITE: u32 = 63
+fn string_y(i: u64,x: f64) -> f64 {
+    0.5+(i.to_f64()-3.5)*(0.062+0.041*std.f64.sin(6.2831853*(x-0.36)))+0.084*std.f64.sin(x*6.2831853+i.to_f64()*0.17)
+}
+fn piano(key: u64) -> studio.Piece {
+    let a = studio.Part { instrument:"felt-piano",name:"Piano" }
+    if key!=0 { a.notes = [[0.0,key.to_f64(),1.0,76.0]]; a.techniques = [""] }
+    studio.Piece { format:1,parts:[move a],length:32.0,tempo:[[0.0,750000.0]] }
+}
+fn strings(w: f32,h: f32) -> Vec<f32> {
+    let data: Vec<f32> = [w,h,8.0,-1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0]
+    for i in 0..8u64 {
+        let x = 0.59+i.to_f64()*0.037
+        data.push((x*w.to_f64()).to_f32()); data.push(1.0); data.push(0.0); data.push(1.0)
+        data.push((string_y(i,x)*h.to_f64()).to_f32())
+        for j in 0..3u64 { data.push(0.0) }
+        for shift in [16u32,8u32,0u32] { data.push(((COLORS[i]>>shift)&255u32).to_f32()/255.0) }
+        data.push(0.0)
+        for j in 0..NOTE_FLOATS-12 { data.push(0.0) }
+        data[data.len()-4] = (KEYS[i]*193).to_f32()
+    }
+    move data
+}
+// Prefer the stretch where the largest number of voices keeps sounding.
+fn fullest(p:studio.Piece) -> f64 {
+    let span = p.length.min(12.0)
+    let bins = Vec.filled(std.f64.ceil(p.length*2.0).to_u64()+1,0.0f64)
+    for a in p.parts {
+        if a.mute { continue }
+        let line = Vec.filled(bins.len(),0.0f64)
+        for note in a.notes {
+            let first = (note[0]*2.0).to_u64()
+            let end = ((note[0]+note[2])*2.0).to_u64()
+            for j in first..std.num.min(end+1,bins.len()) { line[j] = line[j].max(if j==first { 1.5f64 } else { 1.0f64 }) }
+        }
+        for j in 0..bins.len() { bins[j] += line[j] }
+    }
+    let width = (span*2.0).to_u64()
+    let best = -1.0f64; let start = 0u64
+    for i in 0..bins.len()-width {
+        let value = 0.0f64
+        for j in i..i+width { value += std.f64.sqrt(bins[j]) }
+        if value>best { start = i; best = value }
+    }
+    start.to_f64()*0.5+span*0.5
+}
+fn thumbnail(p: studio.Piece,w: f32,h: f32) -> Vec<f32> {
+    let t = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:strands(p),p:p.clone(),light:[],peaks:[],
+        time:auto.time.Time { now:studio.seconds(p,fullest(p)) },sounds:[],zoom:12.0/p.length.min(12.0) }
+    let data = t.vertices(w,h)
+    data[3] = -2.0
+    move data
+}
+fn picture(mut sh: ui.Window,data: [f32],width: u32,high: u32,old: ui.ImageId) -> ui.ImageId
+    needs { Ribbons,auto.stage.Card,ui.WindowHost } {
+    if Ribbons.draw(data,width,high)!=1 { return old }
+    let pixels = Vec.filled(width.to_u64()*high.to_u64()*4,0u8)
+    let w = 0u32; let h = 0u32
+    if auto.stage.Card.take(mut pixels,mut w,mut h,1)!=1 { return old }
+    sh.replace_image(old,pixels,w.to_u64(),h.to_u64())
+}
+fn song_height(k:auto.look.Look,n:u64) -> f32 { if n<=2 { ((k.h-136.0)*0.5).max(180.0) } else if n<=6 { ((k.h-120.0)/3.0).max(265.0) } else { (k.h*0.195).clamp(162.0,215.0) } }
+fn Player.gallery(mut t: Player,mut sh: ui.Window,k: auto.look.Look) -> bool
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,Ribbons,auto.stage.Card,ui.WindowHost } {
+    if !t.files.page { return false }
+    if t.files.list.is_empty() {
+        if t.files.empty==ui.ImageId.none() || t.files.w!=k.w || t.files.h!=k.h {
+            t.files.w = k.w; t.files.h = k.h
+            t.files.empty = picture(mut sh,strings(k.w,k.h-44.0),k.w.to_u32(),(k.h-44.0).to_u32(),t.files.empty)
+            return true
+        }
+        return false
+    }
+    let changed = false
+    let resized = t.files.w!=k.w || t.files.h!=k.h
+    t.files.w = k.w; t.files.h = k.h
+    t.files.projects.total = t.files.list.len()
+    t.files.projects.waits = 0
+    for e in t.files.list { if !e.approved { t.files.projects.waits += 1 } }
+    t.files.projects.approved = .Some(t.files.list.len()-t.files.projects.waits)
+    let list = auto.wall.in_projects(project_id()).child("songs").child("scores").child("list")
+    let rows = t.files.shown()
+    let first = std.num.min(rows.len(),(k.scroll_of(list)/song_height(k,t.files.list.len())).to_u64())
+    let stop = std.num.min(first+6,rows.len())
+    for j in 0..t.files.list.len() {
+        let visible = for pos in first..stop { if rows[pos]==j && t.files.list[j].picture==t.files.thumbs[pos%6] { break true } } else { false }
+        if resized || !visible { t.files.list[j].picture = ui.ImageId.none() }
+    }
+    for pos in first..stop {
+        let i = rows[pos]
+        if t.files.list[i].picture!=ui.ImageId.none() { continue }
+        let p = t.files.list[i].score
+        let j = pos%6
+        let high = song_height(k,t.files.list.len())+18.0
+        t.files.thumbs[j] = picture(mut sh,thumbnail(p,1140.0,high),1140,high.to_u32(),t.files.thumbs[j])
+        t.files.list[i].picture = t.files.thumbs[j]
+        changed = true
+    }
+    t.files.projects.loose_cover = ui.ImageId.none()
+    for group in mut t.files.projects.all { group.cover = ui.ImageId.none() }
+    for pos in first..stop {
+        let row = t.files.list[rows[pos]]
+        if row.project is .Some(n) {
+            for group in mut t.files.projects.all {
+                if group.n==n && group.cover==ui.ImageId.none() { group.cover = row.picture }
+            }
+        } else if t.files.projects.loose_cover==ui.ImageId.none() { t.files.projects.loose_cover = row.picture }
+    }
+    changed
+}

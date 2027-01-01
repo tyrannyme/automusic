@@ -1,0 +1,98 @@
+namespace window
+
+const BALANCE: u32 = 68; const RESTORE: u32 = 69
+const FADERS:u32 = 1000; const MIX_PAGE:u32 = 111
+struct Mixer {
+    open: bool = false, first: u64 = 0
+    drag: u32 = 0
+}
+const MIX_WIDE:f32 = 572.0; const MIX_FOOT:f32 = 106.0
+fn rows(k: auto.look.Look) -> u64 { ((k.h-foot(k)-156.0-MIX_FOOT)/46.0).max(1.0).to_u64() }
+fn mix_press(mut v:ui.View<auto.look.Do>,k:auto.look.Look,key:str,x:f32,y:f32,w:f32,tip:str,what:auto.look.Do) {
+    auto.look.at(mut v,key,x,y) { mut v =>
+        auto.look.press(mut v,k,"press",ui.Box.fixed(w,28.0),auto.look.Face {},auto.look.Does { what:what.clone(),tip:tip.clone() }) { mut v => v.space() }
+    }
+}
+fn Player.mix_panel(t: Player,k: auto.look.Look,mut v: ui.View<auto.look.Do>) {
+    let start = t.mixer.first; let count = std.num.min(rows(k),t.p.parts.len()-start)
+    let over = 88.0+46.0*count.to_f32(); let h = over+MIX_FOOT
+    let x = k.w-(k.w*0.023).clamp(20.0,40.0)-MIX_WIDE
+    let y = (44.0+height(k)-h-28.0).max(44.0)
+    auto.look.at(mut v,"mixer",x,y) { mut v =>
+        auto.look.floats(mut v,"box",.Fixed(MIX_WIDE),.Fixed(h),8.0,auto.look.color.rim(),auto.look.color.ground(),auto.look.shade.FLOAT) { mut v =>
+            v.stack("parts",ui.Box { w:.Fill,h:.Fill }) { mut v =>
+                label(mut v,"Mix",20.0,16.0,16.0,0xffffff,true)
+                label(mut v,"Restore recording",67.0,17.0,13.0,0xf1f1f2)
+                if count<t.p.parts.len() { label(mut v,"${start+1}–${start+count} of ${t.p.parts.len()}   ›",384.0,17.0,13.0,0xf1f1f2) }
+                label(mut v,"Part",20.0,51.0,13.0,0xc1c1c4,true)
+                label(mut v,"Level",248.0,51.0,13.0,0xc1c1c4,true)
+                label(mut v,"Pan",376.0,51.0,13.0,0xc1c1c4,true)
+                for j in 0..count {
+                    let i = start+j; let a = t.p.parts[i]; let c = color(i,t.p.parts.len())
+                    let cy = 96.0+46.0*j.to_f32()
+                    let name = auto.look.cut(mut v,t.part_name(i+1),auto.look.type.BODY,128.0)
+                    label(mut v,name,56.0,cy-8.0,13.0,0xf1f1f2,true)
+                    for b in 0..2u64 {
+                        let on = if b==0 { a.mute } else { a.solo }
+                        let at = 464.0+b.to_f32()*36.0
+                        if on { let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(at-8.0,cy-14.0,28.0,28.0),radius:4.0,fill:ink(c) }) }
+                        label(mut v,if b==0 { "M" } else { "S" },at,cy-8.0,14.0,if on { 0x1a1a1c } else { 0xf1f1f2 },true)
+                    }
+                }
+                rect(mut v,20.0,over,MIX_WIDE-40.0,1.0,0x3a3a3e)
+                for (j,name) in [(0u64,"Overall"),(1,"Room")] { label(mut v,name,56.0,over+24.0+46.0*j.to_f32()-8.0,13.0,0xf1f1f2,true) }
+                let plain = ink(0xb4b4bc)
+                auto.look.at(mut v,"overall",193.0,over+10.0) { mut v => auto.look.fader(mut v,k,"f",MASTER,"Overall level",((t.p.master+24.0)/30.0).to_f32(),"${std.text.fmt_f64_fixed_ties_even(t.p.master,1)} dB",142.0,plain) }
+                auto.look.at(mut v,"room",193.0,over+56.0) { mut v => auto.look.fader(mut v,k,"f",AIR,"Room",t.p.room.to_f32(),"${std.f64.round(t.p.room*100.0).to_u64()} %",142.0,plain) }
+                auto.look.at(mut v,"add",MIX_WIDE-136.0,over+56.0) { mut v =>
+                    auto.look.press(mut v,k,"part",ui.Box { w:.Fixed(116.0),h:.Fixed(28.0),align:.Center,justify:.Center,gap:6.0 },auto.look.Face { ground:.Some(ink(0x38383c)),radii:auto.look.round(5.0) },auto.look.opens(ADD_MENU,.Left,"")) { mut v =>
+                        auto.look.icon(mut v,"plus",auto.look.icon.ADD,15.0,ink(0xf1f1f2)); auto.look.words(mut v,"t","Add part",auto.look.type.BODY,ink(0xf1f1f2))
+                    }
+                }
+                mix_press(mut v,k,"restore",60.0,11.0,138.0,"Restore recording",.Run { id:RESTORE })
+                if count<t.p.parts.len() { mix_press(mut v,k,"page",355.0,11.0,175.0,"Next parts",.Run { id:MIX_PAGE }) }
+                for j in 0..count {
+                    let i = start+j; let a = t.p.parts[i]; let c = ink(color(i,t.p.parts.len())); let cy = 96.0+46.0*j.to_f32(); let who = t.part_name(i+1)
+                    mix_press(mut v,k,"mute$i",456.0,cy-14.0,28.0,"Mute $who",.Nth { id:MUTE,n:i })
+                    mix_press(mut v,k,"solo$i",492.0,cy-14.0,28.0,"Solo $who",.Nth { id:SOLO,n:i })
+                    let pan = if a.pan==0.0 { "Centre" } else if a.pan<0.0 { "${(-a.pan).to_i64()} L" } else { "${a.pan.to_i64()} R" }
+                    auto.look.at(mut v,"l$j",193.0,cy-14.0) { mut v => auto.look.fader(mut v,k,"f",FADERS+2*i.to_u32(),"Level of $who",(a.gain.to_f32()+48.0)/60.0,"${std.text.fmt_f64_fixed_ties_even(a.gain,1)} dB",142.0,c) }
+                    auto.look.at(mut v,"p$j",333.0,cy-14.0) { mut v => auto.look.fader(mut v,k,"f",FADERS+2*i.to_u32()+1,"Pan of $who",(a.pan.to_f32()+100.0)/200.0,pan,122.0,c) }
+                    auto.look.at(mut v,"i$j",18.0,82.0+j.to_f32()*46.0) { mut v =>
+                        auto.look.icon(mut v,"symbol",symbol_for(t.p.parts[i].instrument),27.0,ink(color(i,t.p.parts.len())))
+                    }
+                    mix_press(mut v,k,"edit$j",12.0,cy-14.0,176.0,"Edit $who",.Nth { id:PART,n:i })
+                    auto.look.at(mut v,"more$j",528.0,cy-14.0) { mut v => auto.look.small(mut v,k,"more",auto.look.icon.MORE,16.0,auto.look.color.ground(),auto.look.opens(PART_MENU+i.to_u32(),.Below,"More for $who"),28.0,28.0) }
+                }
+            }
+            auto.look.touched(mut v,k,BALANCE,true)
+        }
+    }
+}
+fn Player.mix_page(mut t: Player,k:auto.look.Look,back:bool) {
+    let page = rows(k)
+    if back { t.mixer.first = std.num.max(t.mixer.first,page)-page }
+    else { t.mixer.first += page; if t.mixer.first>=t.p.parts.len() { t.mixer.first = 0 } }
+}
+fn Player.balance(mut t: Player,id:u32,q:auto.look.Touch) {
+    let part = ((id-FADERS)/2).to_u64()
+    if part>=t.p.parts.len() { return }
+    if q.hand==.Down || q.hand==.Drag {
+        t.monitor.asked = true; t.pointer.dirty = true
+        t.mixer.drag = if (id-FADERS)%2==0 { GAIN } else { PAN }
+        let x = q.share().to_f64()
+        if t.mixer.drag==GAIN { t.p.parts[part].gain = std.f64.round(x*600.0-480.0)/10.0 }
+        else { t.p.parts[part].pan = std.f64.round(x*200.0-100.0) }
+    }
+    if q.hand==.Up { t.edit.request = t.mixer.drag; t.mixer.drag = 0 }
+}
+/// The two faders of the whole mix.
+fn Player.whole_balance(mut t:Player,id:u32,q:auto.look.Touch) {
+    if q.hand==.Down || q.hand==.Drag {
+        t.mixer.drag = id; t.pointer.dirty = true
+        let x = q.share().to_f64()
+        if id==MASTER { t.p.master = std.f64.round(x*300.0-240.0)/10.0; t.monitor.asked = true }
+        else { t.p.room = std.f64.round(x*100.0)/100.0 }
+    }
+    if q.hand==.Up && t.mixer.drag!=0 { t.edit.request = id; t.mixer.drag = 0 }
+}

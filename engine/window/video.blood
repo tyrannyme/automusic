@@ -1,0 +1,80 @@
+namespace window
+
+// The mix and the ribbon envelopes belong to the same immutable performance.
+// A picture starts on every 800th stereo frame, regardless of export speed.
+fn film_scene(mix:studio.Timeline,shape:Option<Shape> = .None) -> Player needs { studio.Fourier } {
+    let scene = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:strands(mix.score),p:mix.score.clone(),light:[],peaks:[],time:auto.time.Time { long:mix.audio.len().to_f64()/96000.0 },sounds:[] }
+    if shape is .Some(saved) { scene.use_shape(saved); return move scene }
+    scene.levels = levels(mix)
+    scene.analyse(studio.analysis_signal(mix.audio))
+    scene.endings()
+    move scene
+}
+fn Player.film_frame(mut scene:Player,frame:u64,w:u32,h:u32,from:f64 = 0.0) needs { Ribbons } fails { studio.Problem } {
+    scene.time.now = from+frame.to_f64()/60.0
+    // Keep the same optical widths in both sizes. At 4K the rasterizer
+    // samples the curves at twice the density in each dimension.
+    let data = scene.vertices(1920.0,1080.0)
+    data[9] = 1.0
+    if Ribbons.draw(data,w,h)!=1 { fail studio.Problem { message:"Could not draw video frame $frame." } }
+}
+// Exercise the full-resolution light pass separately from the encoder.
+fn check_video(path:str,output:str,large:bool)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra,Ribbons,auto.stage.Card } fails { studio.Problem,std.sys.IoError } {
+    let start = std.perf.now_ns()
+    let p = studio.score_file(path)?
+    let mix = studio.preview(p,0.0,.None)?
+    let mixed = std.perf.now_ns()
+    let scene = film_scene(mix)
+    if auto.stage.Card.open(0)<1 { fail studio.Problem { message:"Cannot open graphics device." } }
+    let w = if large { 3840u32 } else { 1920u32 }
+    let h = w/16*9
+    let pixels = Vec.filled(w.to_u64()*h.to_u64()*4,0u8)
+    let first = (studio.seconds(p,fullest(p))*60.0).to_u64()
+    let ready = std.perf.now_ns()
+    let drawn = 0u64
+    let submitted = 0u64
+    for frame in 0..120u64 {
+        while submitted<120 && submitted-frame<3 {
+            let before = std.perf.now_ns()
+            scene.film_frame(first+submitted,w,h)?
+            drawn += std.perf.now_ns()-before
+            submitted += 1
+        }
+        let x = 0u32; let y = 0u32
+        if auto.stage.Card.take(mut pixels,mut x,mut y,1)!=1 || x!=w || y!=h { fail studio.Problem { message:"Cannot read the video picture." } }
+    }
+    let done = std.perf.now_ns()
+    let fd = std.sys.Fs.open(output,.CreateNew)?
+    let result = try std.sys.Fs.write_all(fd,pixels)
+    std.sys.Fs.close(move fd)?
+    result?
+    std.sys.Stdio.write_out("{\"frame\":${first+119},\"mix_ms\":${(mixed-start)/1000000},\"lights_ms\":${(ready-mixed)/1000000},\"draw_ms\":${drawn/1000000},\"wait_ms\":${(done-ready-drawn)/1000000}}\n")?
+}
+
+struct FilmCache { audio:Vec<f32>, shape:Shape }
+fn film_cache(path:str,p:studio.Piece,jobs:std.sync.Channel<Job>) -> Option<FilmCache>
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,auto.formats.Reader } {
+    if path=="" { return .None }
+    let shape = try { std.json.decode<Shape>(std.sys.Fs.read_text("$path.lights1")?)? } catch { _ => return .None }
+    let stamp = studio.version(p)
+    if shape.stamp!=stamp || shape.renderer=="" || shape.renderer!=studio.sound_revision() ||
+        shape.audio_hash=="" || shape.contours.len()!=strands(p).len() { return .None }
+    let frames = frames_of(p)
+    let bytes = try { std.sys.Fs.read("$path.listen1")? } catch { _ => [] }
+    if bytes.len()==64+4*frames {
+        for i in 0..64u64 { if bytes[i]!=stamp.byte(i) { return .None } }
+        if std.enc.hex_32(std.crypto.sha256(bytes[64..]))!=shape.audio_hash { return .None }
+        let audio = Vec.filled(2*frames,0.0f32)
+        for i in 0..audio.len() {
+            let x = bytes[64+2*i].to_i32()+256*bytes[65+2*i].to_i32()
+            audio[i] = (if x>=32768 { x-65536 } else { x }).to_f32()/32768.0
+        }
+        return .Some(FilmCache { audio:move audio,shape:move shape })
+    }
+    if !bytes.is_empty() { return .None }
+    let index = try { std.json.decode<Layers>(std.sys.Fs.read_text("${packed(path,stamp)}.full-layers1")?)? } catch { _ => return .None }
+    if index.digest!=shape.audio_hash { return .None }
+    let .Some(full) = unpack_song(path,stamp,frames,p.parts.len(),jobs,false) else { return .None }
+    .Some(FilmCache { audio:[x.to_f32()/32768.0f32 for x in full],shape:move shape })
+}

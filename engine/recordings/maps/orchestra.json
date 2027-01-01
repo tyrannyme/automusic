@@ -1,0 +1,259 @@
+{
+ "violins": {"gain": 1, "release": 0.35, "sustain": true, "pitched": true, "samples": [
+   {"file": "violins/G3-p.mp3", "midi": 55, "vel": 0.5502, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/G3-f.mp3", "midi": 55, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/A3-f.mp3", "midi": 57, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/B3-f.mp3", "midi": 59, "vel": 1, "tune": -3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/D4-p.mp3", "midi": 62, "vel": 0.5502, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/D4-f.mp3", "midi": 62, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/Fs4-f.mp3", "midi": 66, "vel": 1, "tune": -3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/A4-p.mp3", "midi": 69, "vel": 0.5502, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/A4-f.mp3", "midi": 69, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/C5-f.mp3", "midi": 72, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/E5-p.mp3", "midi": 76, "vel": 0.5502, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/E5-f.mp3", "midi": 76, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/G5-f.mp3", "midi": 79, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/B5-p.mp3", "midi": 83, "vel": 0.5502, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/B5-f.mp3", "midi": 83, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/D6-p.mp3", "midi": 86, "vel": 0.5502, "tune": 3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violins/D6-f.mp3", "midi": 86, "vel": 1, "tune": 5, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "violas": {"gain": 1, "release": 0.35, "sustain": true, "pitched": true, "samples": [
+   {"file": "violas/C3.mp3", "midi": 48, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/E3.mp3", "midi": 52, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/G3.mp3", "midi": 55, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/B3.mp3", "midi": 59, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/D4.mp3", "midi": 62, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/F4.mp3", "midi": 65, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/A4.mp3", "midi": 69, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/C5.mp3", "midi": 72, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/E5.mp3", "midi": 76, "vel": 1, "tune": -3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/G5.mp3", "midi": 79, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "violas/B5.mp3", "midi": 83, "vel": 1, "tune": 3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "cellos": {"gain": 1, "release": 0.4, "sustain": true, "pitched": true, "samples": [
+   {"file": "celli/C2.mp3", "midi": 36, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/E2.mp3", "midi": 40, "vel": 1, "tune": -3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/G2.mp3", "midi": 43, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/B2.mp3", "midi": 47, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/D3.mp3", "midi": 50, "vel": 1, "tune": -2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/F3.mp3", "midi": 53, "vel": 1, "tune": 4, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/A3.mp3", "midi": 57, "vel": 1, "tune": -3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/C4.mp3", "midi": 60, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/E4.mp3", "midi": 64, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/G4.mp3", "midi": 67, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "celli/B4.mp3", "midi": 71, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "double-basses": {"gain": 1, "release": 0.4, "sustain": true, "pitched": true, "samples": [
+   {"file": "basses/E1.mp3", "midi": 28, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/G1.mp3", "midi": 31, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/As1.mp3", "midi": 34, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/D2.mp3", "midi": 38, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/Fs2.mp3", "midi": 42, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/A2.mp3", "midi": 45, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/Cs3.mp3", "midi": 49, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/E3.mp3", "midi": 52, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/Gs3.mp3", "midi": 56, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "basses/B3.mp3", "midi": 59, "vel": 1, "tune": -2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "violins-pizz": {"gain": 1, "release": 0.12, "sustain": false, "pitched": true, "samples": [
+   {"file": "violinsPizz/G3.mp3", "midi": 55, "vel": 1, "tune": -1, "offset": 0},
+   {"file": "violinsPizz/A3.mp3", "midi": 57, "vel": 1, "tune": -1, "offset": 0},
+   {"file": "violinsPizz/B3.mp3", "midi": 59, "vel": 1, "tune": -6, "offset": 0.01},
+   {"file": "violinsPizz/D4.mp3", "midi": 62, "vel": 1, "tune": -1, "offset": 0},
+   {"file": "violinsPizz/Fs4.mp3", "midi": 66, "vel": 1, "tune": 3, "offset": 0.01},
+   {"file": "violinsPizz/A4.mp3", "midi": 69, "vel": 1, "tune": 2, "offset": 0.01},
+   {"file": "violinsPizz/C5.mp3", "midi": 72, "vel": 1, "tune": 6, "offset": 0.001},
+   {"file": "violinsPizz/E5.mp3", "midi": 76, "vel": 1, "tune": 1, "offset": 0.01},
+   {"file": "violinsPizz/G5.mp3", "midi": 79, "vel": 1, "offset": 0.01, "gain": 1.0685},
+   {"file": "violinsPizz/B5.mp3", "midi": 83, "vel": 1, "tune": 1, "offset": 0.01},
+   {"file": "violinsPizz/D6.mp3", "midi": 86, "vel": 1, "tune": 2, "offset": 0.001}
+ ]},
+ "cellos-pizz": {"gain": 1, "release": 0.15, "sustain": false, "pitched": true, "samples": [
+   {"file": "celliPizz/C2.mp3", "midi": 36, "vel": 1, "tune": 3, "offset": 0.01},
+   {"file": "celliPizz/E2.mp3", "midi": 40, "vel": 1, "tune": 2, "offset": 0.01},
+   {"file": "celliPizz/G2.mp3", "midi": 43, "vel": 1, "tune": 2, "offset": 0.01},
+   {"file": "celliPizz/B2.mp3", "midi": 47, "vel": 1, "offset": 0.01},
+   {"file": "celliPizz/D3.mp3", "midi": 50, "vel": 1, "tune": -3, "offset": 0.01},
+   {"file": "celliPizz/F3.mp3", "midi": 53, "vel": 1, "offset": 0.01},
+   {"file": "celliPizz/A3.mp3", "midi": 57, "vel": 1, "tune": 1, "offset": 0.003},
+   {"file": "celliPizz/C4.mp3", "midi": 60, "vel": 1, "tune": 2, "offset": 0.01},
+   {"file": "celliPizz/E4.mp3", "midi": 64, "vel": 1, "tune": 1, "offset": 0.002},
+   {"file": "celliPizz/G4.mp3", "midi": 67, "vel": 1, "tune": 1, "offset": 0.004},
+   {"file": "celliPizz/B4.mp3", "midi": 71, "vel": 1, "tune": 2, "offset": 0.01},
+   {"file": "celliPizz/D5.mp3", "midi": 74, "vel": 1, "offset": 0.004},
+   {"file": "celliPizz/F5.mp3", "midi": 77, "vel": 1, "offset": 0.01}
+ ]},
+ "harp": {"gain": 1, "release": 0.3, "sustain": false, "pitched": true, "samples": [
+   {"file": "harp/E1.mp3", "midi": 28, "vel": 1, "tune": -12, "offset": 0.011},
+   {"file": "harp/B1.mp3", "midi": 35, "vel": 1, "tune": -14, "offset": 0.01},
+   {"file": "harp/F2.mp3", "midi": 41, "vel": 1, "tune": -7, "offset": 0.01},
+   {"file": "harp/C3.mp3", "midi": 48, "vel": 1, "tune": -2, "offset": 0},
+   {"file": "harp/G3.mp3", "midi": 55, "vel": 1, "tune": -7, "offset": 0.013},
+   {"file": "harp/D4.mp3", "midi": 62, "vel": 1, "tune": -12, "offset": 0.013},
+   {"file": "harp/A4.mp3", "midi": 69, "vel": 1, "tune": -10, "offset": 0.01},
+   {"file": "harp/E5.mp3", "midi": 76, "vel": 1, "tune": -11, "offset": 0.012},
+   {"file": "harp/B5.mp3", "midi": 83, "vel": 1, "tune": -8, "offset": 0.011},
+   {"file": "harp/F6.mp3", "midi": 89, "vel": 1, "tune": -5, "offset": 0.01},
+   {"file": "harp/B6.mp3", "midi": 95, "vel": 1, "tune": -8, "offset": 0.01},
+   {"file": "harp/F7.mp3", "midi": 101, "vel": 1, "tune": -27, "offset": 0.012}
+ ]},
+ "flute": {"gain": 0.9, "release": 0.2, "sustain": true, "pitched": true, "samples": [
+   {"file": "flute/C4.mp3", "midi": 60, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "flute/E4.mp3", "midi": 64, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "flute/A4.mp3", "midi": 69, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "flute/C5.mp3", "midi": 72, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "flute/E5.mp3", "midi": 76, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "flute/A5.mp3", "midi": 81, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "flute/C6.mp3", "midi": 84, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "flute/E6.mp3", "midi": 88, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "flute/A6.mp3", "midi": 93, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "oboe": {"gain": 0.85, "release": 0.2, "sustain": true, "pitched": true, "samples": [
+   {"file": "oboe/As3.mp3", "midi": 58, "vel": 1, "tune": 4, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "oboe/D4.mp3", "midi": 62, "vel": 1, "tune": 3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "oboe/F4.mp3", "midi": 65, "vel": 1, "tune": 3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "oboe/As4.mp3", "midi": 70, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "oboe/D5.mp3", "midi": 74, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "oboe/F5.mp3", "midi": 77, "vel": 1, "tune": 3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "oboe/As5.mp3", "midi": 82, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "oboe/D6.mp3", "midi": 86, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "oboe/F6.mp3", "midi": 89, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "clarinet": {"gain": 0.9, "release": 0.2, "sustain": true, "pitched": true, "samples": [
+   {"file": "clarinet/D3.mp3", "midi": 50, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/F3.mp3", "midi": 53, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/As3.mp3", "midi": 58, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/D4.mp3", "midi": 62, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/F4.mp3", "midi": 65, "vel": 1, "tune": 5, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/As4.mp3", "midi": 70, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/D5.mp3", "midi": 74, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/F5.mp3", "midi": 77, "vel": 1, "tune": 3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/As5.mp3", "midi": 82, "vel": 1, "tune": 3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/D6.mp3", "midi": 86, "vel": 1, "tune": 6, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "clarinet/F6.mp3", "midi": 89, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "bassoon": {"gain": 0.9, "release": 0.2, "sustain": true, "pitched": true, "samples": [
+   {"file": "bassoon/As1.mp3", "midi": 34, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/Cs2.mp3", "midi": 37, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/F2.mp3", "midi": 41, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/A2.mp3", "midi": 45, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/C3.mp3", "midi": 48, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/G3.mp3", "midi": 55, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/C4.mp3", "midi": 60, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/Ds4.mp3", "midi": 63, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/Gs4.mp3", "midi": 68, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/C5.mp3", "midi": 72, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "bassoon/Ds5.mp3", "midi": 75, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "french-horn": {"gain": 0.9, "release": 0.3, "sustain": true, "pitched": true, "samples": [
+   {"file": "horn/A1.mp3", "midi": 33, "vel": 1, "tune": -10, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/C2.mp3", "midi": 36, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/Ds2.mp3", "midi": 39, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/G2.mp3", "midi": 43, "vel": 1, "tune": 4, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/As2.mp3", "midi": 46, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/D3.mp3", "midi": 50, "vel": 1, "tune": -4, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/F3.mp3", "midi": 53, "vel": 1, "tune": -2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/A3.mp3", "midi": 57, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/C4.mp3", "midi": 60, "vel": 1, "tune": -2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/D5.mp3", "midi": 74, "vel": 1, "tune": 5, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "horn/F5.mp3", "midi": 77, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "trumpet": {"gain": 0.75, "release": 0.25, "sustain": true, "pitched": true, "samples": [
+   {"file": "trumpet/F3.mp3", "midi": 53, "vel": 1, "tune": 6, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trumpet/A3.mp3", "midi": 57, "vel": 1, "tune": -2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trumpet/C4.mp3", "midi": 60, "vel": 1, "tune": -2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trumpet/Ds4.mp3", "midi": 63, "vel": 1, "tune": 3, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trumpet/G4.mp3", "midi": 67, "vel": 1, "tune": 8, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trumpet/As4.mp3", "midi": 70, "vel": 1, "tune": 2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trumpet/D5.mp3", "midi": 74, "vel": 1, "offset": 0, "loopStart": 1.25, "loopEnd": 2.85},
+   {"file": "trumpet/F5.mp3", "midi": 77, "vel": 1, "tune": 4, "offset": 0, "loopStart": 1.25, "loopEnd": 2.85},
+   {"file": "trumpet/A5.mp3", "midi": 81, "vel": 1, "tune": -5, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trumpet/C6.mp3", "midi": 84, "vel": 1, "tune": 1, "offset": 0, "loopStart": 1.25, "loopEnd": 2.85}
+ ]},
+ "trombone": {"gain": 0.85, "release": 0.3, "sustain": true, "pitched": true, "samples": [
+   {"file": "trombone/As1.mp3", "midi": 34, "vel": 1, "offset": 0.004, "loopStart": 1.254, "loopEnd": 2.854},
+   {"file": "trombone/Cs2.mp3", "midi": 37, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trombone/F2.mp3", "midi": 41, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trombone/As2.mp3", "midi": 46, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trombone/D3.mp3", "midi": 50, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trombone/F3.mp3", "midi": 53, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trombone/C4.mp3", "midi": 60, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trombone/Ds4.mp3", "midi": 63, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "trombone/F4.mp3", "midi": 65, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "tuba": {"gain": 0.9, "release": 0.3, "sustain": true, "pitched": true, "samples": [
+   {"file": "tuba/F1.mp3", "midi": 29, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "tuba/As1.mp3", "midi": 34, "vel": 1, "tune": -1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "tuba/Ds2.mp3", "midi": 39, "vel": 1, "tune": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "tuba/As2.mp3", "midi": 46, "vel": 1, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "tuba/D3.mp3", "midi": 50, "vel": 1, "tune": -6, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "tuba/F3.mp3", "midi": 53, "vel": 1, "tune": -5, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "tuba/As3.mp3", "midi": 58, "vel": 1, "tune": 7, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "tuba/D4.mp3", "midi": 62, "vel": 1, "tune": -2, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "glockenspiel": {"gain": 0.55, "release": 0.3, "sustain": false, "pitched": true, "samples": [
+   {"file": "glockenspiel/G5.mp3", "midi": 79, "vel": 1, "tune": 8, "offset": 0.004},
+   {"file": "glockenspiel/C6.mp3", "midi": 84, "vel": 1, "tune": 12, "offset": 0.004},
+   {"file": "glockenspiel/G6.mp3", "midi": 91, "vel": 1, "tune": 12, "offset": 0.004},
+   {"file": "glockenspiel/C7.mp3", "midi": 96, "vel": 1, "tune": 15, "offset": 0.004},
+   {"file": "glockenspiel/G7.mp3", "midi": 103, "vel": 1, "tune": 16, "offset": 0.004},
+   {"file": "glockenspiel/C8.mp3", "midi": 108, "vel": 1, "tune": 24, "offset": 0.007}
+ ]},
+ "marimba": {"gain": 0.8, "release": 0.2, "sustain": false, "pitched": true, "samples": [
+   {"file": "marimba/F2.mp3", "midi": 41, "vel": 1, "tune": 2, "offset": 0.001},
+   {"file": "marimba/C3.mp3", "midi": 48, "vel": 1, "tune": 9, "offset": 0.002},
+   {"file": "marimba/G3.mp3", "midi": 55, "vel": 1, "tune": 2, "offset": 0.002},
+   {"file": "marimba/B3.mp3", "midi": 59, "vel": 1, "tune": 3, "offset": 0.003},
+   {"file": "marimba/F4.mp3", "midi": 65, "vel": 1, "offset": 0.003},
+   {"file": "marimba/C5.mp3", "midi": 72, "vel": 1, "tune": 5, "offset": 0.003},
+   {"file": "marimba/G5.mp3", "midi": 79, "vel": 1, "tune": -2, "offset": 0.002},
+   {"file": "marimba/B5.mp3", "midi": 83, "vel": 1, "tune": 1, "offset": 0.002},
+   {"file": "marimba/F6.mp3", "midi": 89, "vel": 1, "tune": -1, "offset": 0.001},
+   {"file": "marimba/C7.mp3", "midi": 96, "vel": 1, "tune": 5, "offset": 0.001}
+ ]},
+ "timpani": {"gain": 1, "release": 0.4, "sustain": false, "pitched": true, "samples": [
+   {"file": "timpani/F2.mp3", "midi": 41, "vel": 1, "tune": 46, "offset": 0},
+   {"file": "timpani/B2.mp3", "midi": 47, "vel": 1, "tune": -16, "offset": 0},
+   {"file": "timpani/Cs3.mp3", "midi": 49, "vel": 1, "tune": 49, "offset": 0},
+   {"file": "timpani/E3.mp3", "midi": 52, "vel": 1, "tune": 44, "offset": 0},
+   {"file": "timpani/G3.mp3", "midi": 55, "vel": 1, "tune": -44, "offset": 0}
+ ]},
+ "timpani-roll": {"gain": 0.9, "release": 0.6, "sustain": true, "pitched": true, "samples": [
+   {"file": "timpaniRoll/Fs2.mp3", "midi": 42, "vel": 1, "tune": -29, "offset": 0, "loopStart": 1.25, "loopEnd": 2.85},
+   {"file": "timpaniRoll/A2.mp3", "midi": 45, "vel": 1, "tune": -24, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "timpaniRoll/C3.mp3", "midi": 48, "vel": 1, "tune": -34, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86},
+   {"file": "timpaniRoll/Cs3.mp3", "midi": 49, "vel": 1, "tune": 11, "offset": 0, "loopStart": 1.25, "loopEnd": 2.85},
+   {"file": "timpaniRoll/E3.mp3", "midi": 52, "vel": 1, "tune": 6, "offset": 0.01, "loopStart": 1.26, "loopEnd": 2.86}
+ ]},
+ "cymbal": {"gain": 0.7, "release": 0.5, "sustain": false, "pitched": false, "samples": [
+   {"file": "cymbal/crash1.mp3", "offset": 0.01},
+   {"file": "cymbal/crash2.mp3", "offset": 0},
+   {"file": "cymbal/swell1.mp3", "offset": 0.01},
+   {"file": "cymbal/soft1.mp3", "offset": 0},
+   {"file": "cymbal/soft2.mp3", "offset": 0}
+ ]},
+ "bass-drum": {"gain": 1, "release": 0.3, "sustain": false, "pitched": false, "samples": [
+   {"file": "bassdrum/hit1.mp3", "offset": 0},
+   {"file": "bassdrum/hit2.mp3", "offset": 0},
+   {"file": "bassdrum/soft1.mp3", "offset": 0}
+ ]},
+ "snare-roll": {"gain": 0.6, "release": 0.3, "sustain": true, "pitched": false, "samples": [
+   {"file": "snareRoll/roll1.mp3", "offset": 0, "loopStart": 1.25, "loopEnd": 2.85, "gain": 1.0595}
+ ]},
+ "snare": {"gain": 0.6, "release": 0.1, "sustain": false, "pitched": false, "samples": [
+   {"file": "snare/hit1.mp3", "offset": 0, "gain": 1.152},
+   {"file": "snare/hit2.mp3", "offset": 0}
+ ]},
+ "triangle": {"gain": 0.5, "release": 0.3, "sustain": false, "pitched": false, "samples": [
+   {"file": "triangle/hit1.mp3", "offset": 0},
+   {"file": "triangle/hit2.mp3", "offset": 0},
+   {"file": "triangle/muted1.mp3", "offset": 0}
+ ]},
+ "woodblock": {"gain": 0.6, "release": 0.05, "sustain": false, "pitched": false, "samples": [
+   {"file": "woodblock/hit1.mp3", "offset": 0.003, "gain": 1.0432},
+   {"file": "woodblock/hit2.mp3", "offset": 0.01, "gain": 1.0552},
+   {"file": "woodblock/claves1.mp3", "offset": 0.004, "gain": 1.5992},
+   {"file": "woodblock/claves2.mp3", "offset": 0.003}
+ ]}
+}

@@ -1,0 +1,239 @@
+namespace window
+
+struct Thread {
+    lead: f64 = 0.0, repeat: f64 = 1.0e12, key: f64, first: u64 = 0, envelope: Vec<f64>
+    part: u64, start: f64, length: f64, curve: [f64;4], strength: f64, width: f64, seed: f32, shape: u64, fibres: Vec<f32> = []
+}
+// Flow 3 travels 36 pixels peak to peak at a stage height of 761.
+const FLOW_TRAVEL: f32 = 36.0/(2.0*761.0)
+const FIBRES: u64 = 76
+const NOTE_FLOATS: u64 = 16+5*FIBRES+4
+
+fn random_unit(mut state: u64) -> f64 {
+    state = state*16807%2147483647
+    state.to_f64()/2147483647.0
+}
+
+struct Arc { index: u64, middle: f64, weight: f64 }
+fn bundle(seed: u64) -> Vec<f32> {
+    let shape = seed
+    let motion = seed+29131
+    // The first two motion samples belong to the whole note (phase and pace).
+    let _ = random_unit(mut motion); let _ = random_unit(mut motion)
+    let lines: Vec<f32> = []
+    let arcs: Vec<Arc> = []
+    for i in 0..FIBRES {
+        let z = 2.0*random_unit(mut shape)-1.0
+        let offset = z*z*z
+        let r = random_unit(mut shape)
+        let width = 0.25+0.93*random_unit(mut shape)
+        let _ = random_unit(mut motion)
+        let local = random_unit(mut motion)
+        lines.push(offset.to_f32()); lines.push(r.to_f32()); lines.push(width.to_f32())
+        lines.push(0.0); lines.push(local.to_f32())
+        // The common note width and opacity cancel in the normalisation.
+        arcs.push(Arc { index:i,middle:3.0*(offset*3.3+r-0.5)+offset*0.14,weight:width*(0.01+0.15*r*r) })
+    }
+    // Only sort indices. Neighbours share a phase arc, while the original
+    // draw order and the independent random seed of each strand stay fixed.
+    arcs.sort_by { a,b => if a.middle<b.middle { .Less } else if a.middle>b.middle { .Greater } else { .Equal } }
+    let total = 0.0f64
+    for a in arcs { total += a.weight }
+    let rank = 0.0f64
+    for a in arcs {
+        let arc = 6.283185307179586*a.weight/total
+        lines[a.index*5+3] = (rank+arc*0.5).to_f32()
+        rank += arc
+    }
+    move lines
+}
+fn color(i: u64, count: u64) -> u32 {
+    if count>=10 { return [0x526bffu32,0xffa23d,0xad77ff,0x5657fa,0x2bc9db,0xff5993,0xff7b51,0xe9504d,0xffdb7e,0xd88bff][i%10] }
+    if count==8 { return [0xffc15fu32,0xff8654,0x678dff,0xff537e,0x52dfc1,0xa179ff,0x90dfff,0xffa686][i] }
+    [0xffb544u32,0x9171ff,0x4676ff,0xff4867,0xff7942,0x22d8b8,0xffde9c][i%7]
+}
+fn pitch(n: f64) -> f64 { 0.5+(55.0-n)*0.012 }
+fn strands(p: studio.Piece) -> Vec<Thread> {
+    let out: Vec<Thread> = []
+    let solo = false
+    for a in p.parts { if a.solo { solo = true } }
+    for i in 0..p.parts.len() {
+        let a = p.parts[i]
+        if a.mute || (solo && !a.solo) { continue }
+        let notes = a.notes.clone()
+        notes.sort_by { x,y => if x[0]<y[0] { .Less } else if x[0]>y[0] { .Greater } else { .Equal } }
+        for j in 0..notes.len() {
+            let note = notes[j]
+            let t = note[0]; let n = note[1]; let d = note[2]
+            let y = pitch(n); let end = y; let closest = 1.0e10
+            for k in j+1..notes.len() {
+                let next = notes[k]
+                if next[0]>=t+d+1.6 { break }
+                if next[0]<=t+0.35f64.min(d*0.82) { continue }
+                let delta = std.f64.abs(next[0]-t-d)+0.04*std.f64.abs(n-next[1])
+                if delta<closest { end = pitch(next[1]); closest = delta }
+            }
+            let repeat = 1.0e12
+            for k in j+1..notes.len() {
+                if notes[k][0]>t+d+3.0 { break }
+                if notes[k][1]==n { repeat = notes[k][0]; break }
+            }
+            let sign = if n>55.0 { -1.0 } else { 1.0 }
+            let b = std.f64.sin(t*1.5+n*0.41+i.to_f64())*0.135
+            let bend = std.f64.pow(d/4.0,0.63)
+            let strength = std.f64.pow(note[3]/65.0,1.7)
+            let seed = (1093.0+std.f64.round(t*301.0)+i.to_f64()*330.0+n*31.0).to_u64()
+            let shape = (seed*16807%2147483647*1000000+2147483646)/2147483647
+            out.push(Thread { repeat,key:n,envelope:[],part:i,start:t,length:d,curve:[y,y+bend*(b+sign*0.24),end+bend*(b-sign*0.18),end],
+                strength,width:0.08*strength*std.f64.pow(d/2.0,0.37).min(1.0),
+                seed:seed.to_f32(),shape })
+        }
+    }
+    move out
+}
+fn beat(p: studio.Piece, time: f64) -> f64 { studio.at_beat(p,time) }
+// A long score has thousands of notes and shows a few dozen. Draw up the
+// strands of a note the first time it comes into view and keep them.
+fn Player.vertices(mut t: Player, w: f32, h: f32) -> Vec<f32> {
+    // Everything, including the brief entrance of the flow, follows song time.
+    // Pause and scrubbing never integrate wall-clock time into a strand.
+    let flow = 1.0-std.f64.exp(-t.time.now/0.12)
+    let b = beat(t.p,t.time.now)
+    let s = w.to_f64()*t.zoom/12.0
+    let data: Vec<f32> = [w,h,0.0,if w<1200.0 { 0.205 } else { 0.149 },0.0,t.level(),t.time.now.to_f32(),s.to_f32(),FLOW_TRAVEL,0.0,0.0,0.0]
+    let active = 0.0f32
+    for index in 0..t.threads.len() {
+        let x = w.to_f64()*0.5+(t.threads[index].start-b)*s
+        let l = t.threads[index].length*s
+        if x+l< -200.0 || x>w.to_f64()+55.0 || l<=0.0 { continue }
+        if t.threads[index].fibres.is_empty() {
+            let shape = t.threads[index].shape
+            t.threads[index].fibres = bundle(shape)
+        }
+        let e = t.threads[index]
+        let light = t.release(e,b)
+        if x<=w.to_f64()*0.5 && x+l>w.to_f64()*0.5 { active += 1.0 }
+        let c = color(e.part,t.p.parts.len())
+        data.push(x.to_f32()); data.push(l.to_f32()); data.push(h*e.width.to_f32()); data.push(e.strength.to_f32())
+        for y in e.curve { data.push(h*y.to_f32()) }
+        for shift in [16u32,8u32,0u32] { data.push(((c>>shift)&255u32).to_f32()/255.0) }
+        data.push(std.f64.ceil((e.length*1600.0/6.0).max(40.0)).to_f32()); data.push(flow.to_f32()*t.pressure(e,b)*if b<e.start { 1.0f32 } else { light })
+        let seed = (e.seed.to_u64()*16807%2147483647*1000000+2147483646)/2147483647
+        let phase = (seed+29131)*16807%2147483647
+        data.push((phase.to_f64()/2147483647.0*6.283185307).to_f32())
+        data.push(((0.52+0.74*(phase*16807%2147483647).to_f64()/2147483647.0)*std.f64.pow(2.0/(e.length+0.46),0.44)).to_f32())
+        data.push(flow.to_f32())
+        data.append_move(e.fibres.clone())
+        data.push(seed.to_f32()); data.push(light); data.push(if t.accent(e) { 2.0 } else if t.pointer.hover==0 { 0.0 } else if t.pointer.hover==index+1 { 1.0 } else { -1.0 }); data.push(0.0)
+    }
+    data[2] = ((data.len()-12)/NOTE_FLOATS).to_f32()
+    data[4] = (h/790.0).clamp(0.265,1.2)*std.f32.sqrt(11.0/active.max(11.0))
+    move data
+}
+
+fn symbol_for(s: str) -> auto.look.icon.Icon {
+    if s.contains("tines") || s.contains("vibra") || s.contains("marimba") || s.contains("xylophone") || s.contains("glockenspiel") { return window.symbol.TINES }
+    if s.contains("flute") || s.contains("bassoon") || s.contains("oboe") || s.contains("clarinet") || s.contains("piccolo") || s.contains("sax") || s.contains("recorder") { return window.symbol.WIND }
+    if s.contains("guitar") || s.contains("electric-bass") || s.contains("banjo") || s.contains("ukulele") { return window.symbol.GUITAR }
+    if s.contains("piano") || s.contains("harpsichord") || s.contains("organ") || s.contains("keys") { return window.symbol.PIANO }
+    if s.contains("pad") { return window.symbol.PAD }
+    if s.contains("horn") { return window.symbol.HORN }
+    if s.contains("cymbal") { return window.symbol.CYMBAL }
+    if s.contains("trumpet") || s.contains("trombone") || s.contains("tuba") || s.contains("brass") { return window.symbol.TRUMPET }
+    if s.contains("bass") || s.contains("cello") || s.contains("viol") || s.contains("strings") { return window.symbol.CELLO }
+    if s.contains("harp") { return window.symbol.HARP }
+    if s.contains("voice") || s.contains("choir") { return window.symbol.CHOIR }
+    if s.contains("kit") || s.contains("drum") || s.contains("percussion") || s.contains("timpani") { return window.symbol.DRUM }
+    if s.contains("glass") { return window.symbol.GLASS }
+    window.symbol.TIDE
+}
+fn Player.pressure(t: Player,e: Thread,b: f64) -> f32 {
+    if e.part>=t.levels.len() { return 0.0 }
+    let age = (b-e.start)/e.length
+    let dist = (e.start-b).max(b-e.start-e.length).max(0.0)
+    let voice = (std.f64.pow(e.strength,1.0/1.7)*65.0/62.0*std.f64.pow(10.0,t.p.parts[e.part].gain/40.0)).min(1.32)
+    let envelope = e.envelope
+    let f = studio.seconds(t.p,b.clamp(e.start,e.start+e.length))*24.0
+    let j = std.num.max(f.to_u64(),e.first)-e.first
+    let energy = if j+1<envelope.len() { envelope[j]+(envelope[j+1]-envelope[j])*(f-f.to_u64().to_f64()) }
+        else if j<envelope.len() { envelope[j] } else { 0.0 }
+    (voice*(0.56+0.66*energy)*(0.75+0.48*std.f64.exp(-dist*dist*0.63))*(1.0-0.37*age.clamp(0.0,1.0))).to_f32()
+}
+fn levels(mix: studio.Timeline) -> Vec<Vec<f64>> {
+    let rows: Vec<Vec<f64>> = []
+    for track in mix.dry {
+        let row: Vec<f64> = []
+        let peak = 0.000001f64
+        for j in 0..track.len()/4000 {
+            let sum = 0.0f64
+            for i in j*4000..(j+1)*4000 { sum += (track[i]*track[i]).to_f64() }
+            let rms = std.f64.sqrt(sum/4000.0)
+            peak = peak.max(rms); row.push(rms)
+        }
+        for j in 0..row.len() { row[j] /= peak }
+        rows.push(move row)
+    }
+    move rows
+}
+
+// A rest, a muted track and the tail of a ringing note have different levels.
+fn Player.meter(t: Player,part: u64) -> f32 {
+    if part>=t.levels.len() { return 0.0 }
+    let at = (t.time.now*24.0).to_u64()
+    if at>=t.levels[part].len() { return 0.0 }
+    let rms = t.levels[part][at]
+    if rms<0.002 { 0.0 } else { std.f64.sqrt(rms).to_f32() }
+}
+
+// Dry decay helps order the closing chord. Even the longest ringing
+// voice loses its light before the last fibre goes past the needle.
+fn Player.endings(mut t: Player) {
+    if t.looped || t.light.is_empty() { return }
+    let last = 0.0f64
+    for e in t.threads { last = last.max(e.start+e.length) }
+    let end = studio.seconds(t.p,last)
+    let order: Vec<(f64,u64)> = []
+    for i in 0..t.threads.len() {
+        let e = t.threads[i]
+        let off = studio.seconds(t.p,e.start+e.length)
+        if off<end-0.32 || e.repeat<=last { continue }
+        let ring = 0.0f64
+        if e.part<t.levels.len() {
+            let row = t.levels[e.part]
+            for j in (off*24.0).to_u64()..row.len() {
+                if row[j]>0.004 { ring = j.to_f64()/24.0-off }
+            }
+        }
+        let priority = ring*0.62+(72.0-e.key)*0.032+e.length.min(5.0)*0.1+variation(e)*0.63
+        order.push((priority,i))
+    }
+    order.sort_by { a,b => if a.0<b.0 { .Less } else if a.0>b.0 { .Greater } else { .Equal } }
+    for j in 0..order.len() {
+        let i = order[j].1
+        let rank = if order.len()==1 { 1.0 } else { j.to_f64()/(order.len()-1).to_f64() }
+        t.threads[i].lead = 2.05-1.74*rank
+    }
+}
+fn variation(e: Thread) -> f64 {
+    ((e.seed.to_u64()*48271%2147483647)*48271%2147483647).to_f64()/2147483647.0
+}
+
+// Evaluate at transport time so pause and seek need no history.
+fn Player.release(t: Player,e: Thread,b: f64) -> f32 {
+    let off = (e.start+e.length).min(e.repeat)
+    if b<e.start || b>=off { return 0.0 }
+    let end = studio.seconds(t.p,off)
+    let left = end-t.time.now
+    let duration = end-studio.seconds(t.p,e.start)
+    let luck = variation(e)
+    let span = if e.lead>0.0 { e.lead.min(duration*0.86) } else {
+        let high = ((e.key-36.0)/48.0).clamp(0.0,1.0)
+        (0.10+0.11*high+0.10*luck).min(duration*0.32)
+    }
+    if left>=span || span<=0.0 { return 1.0 }
+    // Let the earliest voices disappear first instead of converging on
+    // one cutoff. Short, inner notes stay legible until their last third.
+    let width = if e.lead>0.0 { (0.64+0.42*luck).min(span) } else { span }
+    let u = ((span-left)/width).clamp(0.0,1.0)
+    ((1.0-u)*(1.0-u)*(1.0+2.0*u)).to_f32()
+}

@@ -1,0 +1,15 @@
+{
+ "electric-bass": {"gain": 1.15, "release": 0.05, "sustain": false, "pitched": true, "samples": [
+   {"file": "34.ogg", "midi": 34, "tune": -5.0},
+   {"file": "46.ogg", "midi": 46, "tune": -2.0},
+   {"file": "58.ogg", "midi": 58, "tune": 0.75},
+   {"file": "37.ogg", "midi": 37, "tune": -2.5},
+   {"file": "49.ogg", "midi": 49, "tune": -0.25},
+   {"file": "28.ogg", "midi": 28, "tune": -0.75},
+   {"file": "40.ogg", "midi": 40, "tune": -1.25},
+   {"file": "52.ogg", "midi": 52, "tune": -0.75},
+   {"file": "31.ogg", "midi": 31, "tune": -8.75},
+   {"file": "43.ogg", "midi": 43, "tune": -6.0},
+   {"file": "55.ogg", "midi": 55, "tune": 0.5}
+ ]}
+}

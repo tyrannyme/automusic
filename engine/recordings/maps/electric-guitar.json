@@ -1,0 +1,20 @@
+{
+ "muted-guitar": {"gain": 0.56, "release": 0.08, "sustain": false, "pitched": true, "samples": [
+   {"file": "45.ogg", "midi": 45, "tune": -1.5},
+   {"file": "57.ogg", "midi": 57, "tune": -4.25},
+   {"file": "69.ogg", "midi": 69, "tune": -0.75},
+   {"file": "81.ogg", "midi": 81, "tune": 0.5},
+   {"file": "48.ogg", "midi": 48, "tune": -0.75},
+   {"file": "60.ogg", "midi": 60, "tune": -3.5},
+   {"file": "72.ogg", "midi": 72, "tune": -2.25},
+   {"file": "84.ogg", "midi": 84, "tune": 0.25},
+   {"file": "51.ogg", "midi": 51, "tune": -0.75},
+   {"file": "63.ogg", "midi": 63, "tune": 0.0},
+   {"file": "75.ogg", "midi": 75, "tune": -6.25},
+   {"file": "40.ogg", "midi": 40, "tune": -3.5},
+   {"file": "42.ogg", "midi": 42, "tune": -1.75},
+   {"file": "54.ogg", "midi": 54, "tune": -5.0},
+   {"file": "66.ogg", "midi": 66, "tune": -2.0},
+   {"file": "78.ogg", "midi": 78, "tune": 6.5}
+ ]}
+}

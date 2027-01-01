@@ -1,0 +1,95 @@
+namespace window
+
+// A piece may need recordings that aren't on this computer. Nothing is
+// downloaded before the person says so, and what was asked for goes on after.
+const GET:u32 = 75
+const LATER_GET:u32 = 76
+const STOP_GET:u32 = 77
+const ASK_GET:u32 = 78
+enum Then { Nothing, Listen, Mix, Export, Film }
+struct Needs {
+    asking:bool = false, packs:Vec<studio.Pack> = [], who:str = "", bytes:u64 = 0
+    path:str = "", then:Then = .Nothing, file:str = "", large:bool = false, span:Option<[f64;2]> = .None
+    go:bool = false, stop:bool = false, left:bool = false, percent:u64 = 0
+    running:bool = false, checking:bool = false, run:studio.Supply = studio.supply([])
+}
+fn megabytes(n:u64) -> str {
+    if n>=1000000000 { "${n/1000000000}.${n/100000000%10} GB" } else { "${std.num.max(n/1000000,1u64)} MB" }
+}
+fn joined(names:[str]) -> str {
+    if names.is_empty() { return "the room" }
+    let shown = std.num.min(names.len(),3u64)
+    let out = names[0].clone()
+    for i in 1..shown { out.push(if i+1==names.len() { " and ${names[i]}" } else { ", ${names[i]}" }) }
+    if names.len()>shown { out.push(" and ${names.len()-shown} more") }
+    out
+}
+fn Player.lacks(mut t:Player,mut k:auto.look.Look,then:Then,file:str = "",large:bool = false,span:Option<[f64;2]> = .None) needs { std.sys.Fs,std.sys.Env,std.sys.Process } {
+    if t.needs.running { k.keep("Recordings are on their way. Try again when they are here."); return }
+    try {
+        let packs = studio.missing(t.p)?
+        let who = joined(studio.waiting(t.p,packs)?)
+        let bytes = 0u64
+        for pack in packs { bytes += pack.size }
+        // Once is enough. Each later edit waits for the same answer.
+        if t.needs.left && t.needs.path==t.feedback.path && then is .Mix && t.needs.then is .Mix && packs.len()==t.needs.packs.len() { return }
+        k.settled("recordings")
+        t.needs = Needs { asking:!packs.is_empty(),packs:move packs,who:move who,bytes,path:t.feedback.path.clone(),then:then.clone(),file:file.clone(),large,span:span.clone() }
+    } catch { studio.Problem { message } => k.keep(message) }
+}
+fn Player.needs_ask(t:Player,k:auto.look.Look,mut v:ui.View<auto.look.Do>) {
+    if !t.needs.asking { return }
+    auto.look.dialog(mut v,k,"Download the recordings?",LATER_GET) { mut v =>
+        let w = auto.look.size.DIALOG-32.0
+        let words = "The recordings for ${t.needs.who} aren’t on this computer yet. They take ${megabytes(t.needs.bytes)} and serve every piece."
+        let _ = auto.look.lines(mut v,"about",words,auto.look.type.NOTE,auto.look.color.text(),w,4)
+        auto.look.dialog_foot(mut v,k,[("Not now",auto.look.does(k,LATER_GET)),("Download",auto.look.does(k,GET))])
+    }
+}
+fn Player.needs_hears(mut t:Player,mut k:auto.look.Look,d:auto.look.Do) -> bool {
+    let .Run { id } = d else { return false }
+    if id==GET { t.needs.asking = false; t.needs.go = true; return true }
+    if id==STOP_GET { t.needs.stop = true; return true }
+    if id==ASK_GET { k.settled("recordings"); t.needs.asking = !t.needs.packs.is_empty(); return true }
+    if id!=LATER_GET { return false }
+    t.needs.asking = false; t.needs.left = true
+    if t.needs.then is .Mix && t.listen_state.ready { k.keep("You hear the mix from before until the recordings are here.","Download",ASK_GET,"recordings") }
+    else if t.needs.then is .Mix || t.needs.then is .Listen { k.keep("This piece has no sound until its recordings are here.","Download",ASK_GET,"recordings") }
+    true
+}
+fn Player.needs_tick(mut t:Player,mut k:auto.look.Look,tracks:Vec<Recording>,movies:std.sync.Channel<MovieJob>,work:std.sync.Channel<Render>) -> bool
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,auto.fetch.Web } {
+    if t.needs.go { t.needs.go = false; t.needs.percent = 101; t.needs.run = studio.supply(t.needs.packs); t.needs.running = true }
+    if !t.needs.running {
+        if !t.needs.left || t.needs.path==t.feedback.path { return false }
+        t.needs = Needs {}; k.settled("recordings")
+        return true
+    }
+    if t.needs.stop { t.needs.stop = false; t.needs.run.stop() }
+    let news = t.needs.run.tick()
+    let percent = t.needs.run.percent()
+    k.again(100)
+    if news is .Busy {
+        let checking = t.needs.run.checking()
+        if percent==t.needs.percent && checking==t.needs.checking { return false }
+        t.needs.percent = percent; t.needs.checking = checking
+        k.keep(if checking { "Checking the recordings…" } else { "Downloading recordings · $percent% of ${megabytes(t.needs.bytes)}" },"Cancel",STOP_GET,"recordings")
+        return true
+    }
+    t.needs.running = false
+    k.settled("recordings")
+    if news is .Failed { why } { t.needs.left = true; k.keep(why,"Try again",GET,"recordings"); return true }
+    if news is .Stopped { t.needs.left = true; k.tell("Download stopped. What arrived is kept.","Download",ASK_GET); return true }
+    let then = t.needs.then.clone(); let same = t.needs.path==t.feedback.path
+    let file = t.needs.file.clone(); let large = t.needs.large; let span = t.needs.span.clone()
+    t.needs = Needs {}
+    k.tell("The recordings are here.","",0)
+    match then {
+        .Listen => if same { t.listen_state.requested = true; t.listen_state.waiting = true; t.listen_state.due = k.now }
+        .Mix => if same && !tracks.is_empty() { t.rerender(tracks,t.p.clone(),studio.score_only(t.p),work) }
+        .Export => { t.work.export = file; t.work.span = span }
+        .Film => try { t.film.start(file,large,t.feedback.path,t.p,movies,mut k,span)? } catch { studio.Problem { message } => k.keep(message) }
+        .Nothing => ()
+    }
+    true
+}

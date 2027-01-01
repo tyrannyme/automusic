@@ -1,0 +1,235 @@
+namespace studio
+
+// A resolved SFZ map. All sample names stay inside a verified ZIP.
+@derive(std.Json)
+struct Region {
+    file: str, low: u64, high: u64, center: u64
+    lovel: u64, hivel: u64, sequence: u64, position: u64
+    mode: str, start: f64, end: f64, release_key: bool
+    attack: f64, release: f64, decay: f64, sustain: f64
+    volume: f64, tracking: f64, pan: f64, tuning: f64
+}
+@derive(std.Json)
+struct Bank {
+    checksums: Map<str,str> = Map.new<str,str>()
+    name: str, packs: Vec<str>, regions: Vec<Region>
+}
+struct Recording { pcm: Vec<f32>, rate: u64, mono: bool = false }
+struct Library {
+    net: Net = Net {}
+    keys: KeyBanks = KeyBanks {}
+    strings: Map<str,StringSample> = Map.new<str,StringSample>()
+    orchestra: Orchestra = Orchestra {}
+    concert: Concert = Concert {}
+    maps: Vec<Bank> = []
+    sounds: Map<str,Recording> = Map.new<str,Recording>()
+}
+
+fn match_region(r: Region, note: [f64]) -> bool {
+    let n = note[1].to_u64()
+    let v = note[3].to_u64()
+    n>=r.low && n<=r.high && v>=r.lovel && v<=r.hivel && r.sequence>0 &&
+        ((note[0]*960.0).round_ties_even().to_u64()+n)%r.sequence+1==r.position
+}
+
+fn i0(x: f64) -> f64 {
+    let term = 1.0f64
+    let sum = 1.0f64
+    for j in 1u64..32 {
+        let z = x/(2.0*j.to_f64())
+        term *= z*z
+        sum += term
+        if term<1.0e-17 { break }
+    }
+    sum
+}
+
+// Symmetric Kaiser FIR. The output begins at the centre tap, with implicit
+// zero extension. Accumulate in ascending input order, in float32.
+fn resample(x: [f32], numerator: u64, denominator: u64) -> Vec<f32> {
+    polyphase(x,numerator,denominator,10,5.0,1.0)
+}
+
+fn fir(up: u64, down: u64, taps_per_side: u64, beta: f64, cutoff: f64) -> Vec<f64> {
+    let width = std.num.max(up,down)
+    let half = taps_per_side*width
+    let taps = Vec.filled(2*half+1,0.0f64)
+    let sum = 0.0f64
+    for k in 0..taps.len() {
+        let distance = k.to_f64()-half.to_f64()
+        let phase = std.f64.PI*(distance*(cutoff/width.to_f64()))
+        let ratio = distance/half.to_f64()
+        let window = i0(beta*(1.0-ratio*ratio).sqrt())
+        let value = if k==half { window } else { phase.sin()/phase*window }
+        sum += value
+        taps[k] = value
+    }
+    for tap in mut taps { tap /= sum }
+    taps
+}
+
+fn polyphase(x: [f32], numerator: u64, denominator: u64, taps_per_side: u64, beta: f64, cutoff: f64) -> Vec<f32> {
+    if numerator==denominator { return x.to_vec() }
+    let a = numerator
+    let b = denominator
+    while b>0 {
+        let rest = a%b
+        a = b
+        b = rest
+    }
+    let up = numerator/a
+    let down = denominator/a
+    let taps = fir(up,down,taps_per_side,beta,cutoff)
+    let half = taps.len()/2
+    let h = Vec.filled(taps.len(),0.0f32)
+    for k in 0..taps.len() { h[k] = taps[k].to_f32()*up.to_f32() }
+    let count = (x.len()/2*up+down-1)/down
+    let audio = Vec.filled(2*count,0.0f32)
+    for i in 0..count {
+        let center = i*down
+        let low = if center>half { (center-half+up-1)/up } else { 0u64 }
+        let high = std.num.min((center+half)/up+1,x.len()/2)
+        let l = 0.0f32
+        let r = 0.0f32
+        for j in low..high {
+            let coeff = h[center+half-j*up]
+            l += x[j*2]*coeff
+            r += x[j*2+1]*coeff
+        }
+        audio[2*i] = l
+        audio[2*i+1] = r
+    }
+    audio
+}
+
+fn member(bank: Bank, name: str, mut archives: Vec<zip.Archive>) -> Vec<u8>
+    needs { std.sys.Fs } fails { Problem } {
+    let opts = zip.Options { max_archive_bytes: 2000000000, max_inflated_bytes: 3000000000,
+        max_entry_bytes: 512000000, max_inflate_bytes: 512000000, max_entries: 100000 }
+    for index in 0..bank.packs.len() {
+        if archives.len()<=index {
+            let path = bank.packs[index]
+            let data = try { std.sys.Fs.read(path)? } catch { _ => fail Problem { message:"Cannot read $path. Fetch the pack first." } }
+            let archive = try { zip.Archive.from_bytes_with(data,opts)? } catch { _ => fail Problem { message:"Invalid pack $path." } }
+            archives.push(move archive)
+        }
+        if archives[index].find(name) is .None { continue }
+        let data = try { archives[index].bytes(name,opts)? } catch { _ => fail Problem { message:"Damaged recording $name." } }
+        if bank.checksums.len()>0 && (bank.checksums.get(name) ?? "")!=digest(data) { fail Problem { message:"Unlisted or damaged member $name." } }
+        return data
+    }
+    fail Problem { message:"Missing recording $name." }
+}
+
+fn read_recording(bank: Bank, name: str, mut archives: Vec<zip.Archive>) -> Recording
+    needs { std.sys.Fs, auto.formats.Reader } fails { Problem } {
+    let data = member(bank,name,mut archives)?
+    let lower = std.text.ascii_lower_str(name)
+    let codec = if lower.ends_with(".flac") { auto.formats.Audio.Flac } else { auto.formats.Audio.Wav }
+    let audio = try { auto.formats.stereo(codec,data,48000*600)? } catch { _ => fail Problem { message:"Cannot decode $name." } }
+    let rate = audio.sample_rate.to_u64()
+    if rate<8000 || rate>192000 { fail Problem { message:"Invalid sample rate for $name." } }
+    let pcm = if rate==48000 { move audio.samples } else { resample(audio.samples,48000,rate) }
+    return Recording { pcm: move pcm, rate }
+}
+
+fn prepare(score: Piece, move maps: Vec<Bank>) -> Library
+    needs { std.sys.Fs, std.sys.Env,std.sys.Process, auto.formats.Reader, Mpeg, Fourier, Algebra } fails { Problem } {
+    let p = score.clone()
+    let solo = false
+    for part in p.parts { solo = solo || part.solo }
+    if solo { for part in mut p.parts { if !part.solo { part.mute = true } } }
+    let sounds = Map.new<str,Recording>()
+    let packs = std.json.decode<Vec<Pack>>(read_text("${data_path()?}/packs.json")?) ?? fail Problem { message:"Cannot read packs.json." }
+    load_cabinets(mut sounds,p,packs)?
+    let room = room_name(p)
+    if p.room!=0.0 && (room=="church" || room=="church-near") {
+        let file = if room=="church" { "far-wide.flac" } else { "far-close.flac" }
+        let bank = pack("church",packs)?
+        let archives: Vec<zip.Archive> = []
+        sounds.insert("church",read_recording(bank,file,mut archives)?)
+    }
+    for bank in maps {
+        let archives: Vec<zip.Archive> = []
+        for part in p.parts {
+            if part.instrument!=bank.name || part.mute { continue }
+            for note in part.notes {
+                if note.len()!=4 || note[0]<0.0 || note[0]>1.0e12 || note[1]<0.0 || note[1]>127.0 || note[3]<1.0 || note[3]>127.0 { fail Problem { message:"Invalid SFZ note." } }
+                for r in bank.regions {
+                    if match_region(r,note) && !sounds.contains(r.file) {
+                        let sample = read_recording(bank,r.file,mut archives)?
+                        sounds.insert(r.file.clone(),move sample)
+                    }
+                }
+            }
+        }
+    }
+    Library { net:neural_model(p,packs)?,keys:load_keys(p,packs)?, strings:strings(p,packs)?, concert:concert(p,packs)?, orchestra:orchestra(p,packs)?, maps: move maps, sounds: move sounds }
+}
+
+fn ramp(i: u64, n: u64, a: f64, b: f64) -> f32 {
+    if n<=1 { return a.to_f32() }
+    if i+1>=n { return b.to_f32() }
+    (i.to_f64()*((b-a)/(n-1).to_f64())+a).to_f32()
+}
+
+fn add_layer(mut y: [f32], recording: Recording, r: Region, note: [f64], stop: u64) {
+    let step = std.f64.exp2((note[1]-r.center.to_f64()+r.tuning)/12.0)
+    let at = if r.release_key { stop } else { 0u64 }
+    if at>=y.len()/2 { return }
+    let pitched = (step-1.0).abs()>0.000001
+    let converted = if pitched { resample(recording.pcm,1000,std.num.max(1u64,(1000.0*step).round_ties_even().to_u64())) } else { Vec.new<f32>() }
+    let x = if pitched { converted.view_of() } else { recording.pcm.view_of() }
+    let ratio = RATE/recording.rate.to_f64()/step
+    let a = (r.start*ratio).round_ties_even().to_u64()
+    let b = if r.end<0.0 { x.len()/2 } else { std.num.min(x.len()/2,((r.end+1.0)*ratio).round_ties_even().to_u64()) }
+    let length = stop+frames(r.release)
+    let looping = (r.mode=="loop_continuous" || r.mode=="loop_sustain") && b>a && length>b
+    let sustained = r.mode!="one_shot" && !r.release_key
+    let count = if looping { length } else if sustained { std.num.min(length,x.len()/2) } else { x.len()/2 }
+    let attack = std.num.min(count,frames(r.attack))
+    let decay = std.num.min(count-attack,frames(r.decay))
+    let gain = (db(r.volume)*(note[3]/127.0).pow(r.tracking/100.0)).to_f32()
+    let pan = [(1.0-r.pan).min(1.0).to_f32(),(1.0+r.pan).min(1.0).to_f32()]
+    for i in 0..std.num.min(count,y.len()/2-at) {
+        let j = if looping && i>=b { a+(i-b)%(b-a) } else { i }
+        for c in 0u64..2 {
+            let v = x[2*j+c]
+            if sustained && i>=stop { v *= ramp(i-stop,count-stop,1.0,0.0) }
+            if i<attack { v *= ramp(i,attack,0.0,1.0) }
+            else if decay>0 && r.sustain!=1.0 {
+                v *= if i<attack+decay { ramp(i-attack,decay,1.0,r.sustain) } else { r.sustain.to_f32() }
+            }
+            y[(at+i)*2+c] += v*pan[c]*gain
+        }
+    }
+}
+
+fn sampled(lib: Library, name: str, note: [f64], dur: f64, available: u64) -> Vec<f32> {
+    let y: Vec<f32> = []
+    for bank in lib.maps {
+        if bank.name!=name { continue }
+        for r in bank.regions {
+            if !match_region(r,note) { continue }
+            if lib.sounds.get_view(r.file) is .Some(sound) {
+                let step = std.f64.exp2((note[1]-r.center.to_f64()+r.tuning)/12.0)
+                let raw = (sound.pcm.len().to_f64()/2.0/step*1.01).ceil().to_u64()
+                let cap = std.num.min(available,frames(dur)+std.num.max(raw,frames(r.release)))
+                if y.len()<cap*2 {
+                    y.reserve(cap*2-y.len())
+                    while y.len()<cap*2 { y.push(0.0) }
+                }
+                add_layer(mut y,sound,r,note,frames(dur))
+            }
+        }
+    }
+    y
+}
+
+fn sample_home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("AUTOMUSIC_HOME") is .Some(path) { return path.clone() }
+    if std.sys.Env.var("LOCALAPPDATA") is .Some(path) { return "$path/automusic" }
+    if std.sys.Env.var("XDG_CACHE_HOME") is .Some(path) { return "$path/automusic" }
+    if std.sys.Env.var("HOME") is .Some(path) { return "$path/.cache/automusic" }
+    ".automusic"
+}

@@ -1,0 +1,32 @@
+#!/bin/bash
+# Build Automusic on x86-64 Linux from this folder and what it downloads, and print
+# the path of the finished program. It is the window and the command in one.
+# AUTOMUSIC_DOWNLOADS=FOLDER takes the archives from there instead.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for name in blood cmake clang curl python3 tar xz bzip2 zstd; do
+    command -v "$name" >/dev/null || { echo "$name is missing. See docs/building.md." >&2; exit 1; }
+done
+downloads=$(realpath -m "${AUTOMUSIC_DOWNLOADS:-build/downloads}")
+mkdir -p build "$downloads"
+read -r version kit < <(python3 -c 'import json; k = json.load(open("kit.lock"))[0]; print(k["version"], k["archive"])')
+runner=$(grep -o 'script-linux-[0-9.]*\.tar\.zst' tools/script | head -1)
+for file in "$kit" "$runner"; do
+    if [[ ! -f $downloads/$file ]]; then
+        echo "Downloading $file" >&2
+        curl -fsSL --retry 3 "https://github.com/tyrannyme/auto-blood/releases/download/v$version/$file" -o "$downloads/$file.part"
+        mv "$downloads/$file.part" "$downloads/$file"
+    fi
+done
+# Each of these checks the SHA-256 of what it unpacks.
+run() {
+    echo "$1" >&2
+    "${@:2}" >build/log 2>&1 || { tail -30 build/log >&2; echo "This step failed, and engine/build/log has all it said. If a download broke off, run this again: what has arrived is kept." >&2; exit 1; }
+}
+run "Sound decoders" tools/decoder
+run "XZ decoder" tools/network
+run "TypeScript runner" tools/script "$downloads/$runner"
+run "Automusic, which takes a few minutes the first time" tools/window "$downloads/$kit"
+program=$(tail -1 build/log)
+ln -sfn "$program" build/automusic
+echo "$program"

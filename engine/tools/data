@@ -1,0 +1,9 @@
+#!/bin/bash
+# Stage the data used by one executable without any Python files or recordings.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest=${1:-build/data}
+mkdir -p "$dest/maps"
+cp catalog.json library.json library.zip recordings/packs.json "$dest/"
+cp recordings/maps/*.json "$dest/maps/"
+cp writing/{automusic.ts,writing.md,types.d.ts} "$dest/"

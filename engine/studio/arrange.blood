@@ -1,0 +1,218 @@
+namespace studio
+
+// What a person changes about a whole piece. Each of these gives another
+// valid score, so undo, the working copy and an agent treat it like any edit.
+
+fn meter_at(p: Piece, beat: f64) -> [f64;2] {
+    let now = [4.0f64,4.0]
+    for row in p.meter { if row[0]<=beat+0.000001 { now = [row[1],row[2]] } }
+    now
+}
+/// The beat on which bar `n` begins. The first bar is 1.
+pub fn bar_start(p: Piece, n: u64) -> f64 {
+    let bar = 1u64; let start = 0.0f64; let width = 4.0f64
+    for row in p.meter {
+        let until = bar+std.f64.ceil((row[0]-start)/width).to_u64()
+        if until>n { break }
+        bar = until; start = row[0]; width = 4.0*row[1]/row[2]
+    }
+    start+(n.to_f64()-bar.to_f64())*width
+}
+pub fn bar_count(p: Piece) -> u64 { bar_at(p,(p.length-0.000001).max(0.0)) }
+/// The lines of a grid. `bar` is 0 for a beat inside one.
+@derive(Copy)
+pub struct Tick { pub beat: f64, pub bar: u64 }
+pub fn bar_ticks(p: Piece, from: f64, to: f64) -> Vec<Tick> {
+    let out: Vec<Tick> = []
+    let n = bar_at(p,from.max(0.0))
+    loop {
+        let start = bar_start(p,n); let end = bar_start(p,n+1)
+        if start>to { break }
+        out.push(Tick { beat:start,bar:n })
+        let unit = 4.0/meter_at(p,start)[1]; let at = start+unit
+        while at<end-0.000001 { out.push(Tick { beat:at,bar:0 }); at += unit }
+        n += 1
+    }
+    out
+}
+
+/// Quarter notes a minute at the start.
+pub fn bpm(p: Piece) -> f64 { 60000000.0*p.speed/p.tempo[0][1] }
+/// Another speed for the whole piece. Its tempo changes stay in proportion,
+/// and level rides, which are written in seconds, stay on their beats.
+pub fn set_tempo(mut p: Piece, to: f64) fails { Problem } {
+    if !to.is_finite() || to<20.0 || to>400.0 { fail Problem { message:"Choose a tempo from 20 to 400." } }
+    let was = p.clone(); let old = bpm(p)
+    if (old-to).abs()<0.0005 { return }
+    for row in mut p.tempo { row[1] *= old/to }
+    for j in 0..p.ride.len() { p.ride[j][0] = seconds(p,at_beat(was,was.ride[j][0])) }
+    for i in 0..p.parts.len() {
+        for j in 0..p.parts[i].ride.len() { p.parts[i].ride[j][0] = seconds(p,at_beat(was,was.parts[i].ride[j][0])) }
+    }
+}
+/// Another length in whole bars. Nothing that sounds is cut off.
+pub fn set_bars(mut p: Piece, bars: u64) fails { Problem } {
+    if bars<1 || bars>9999 { fail Problem { message:"Choose a length from 1 to 9999 bars." } }
+    let end = bar_start(p,bars+1); let last = 0.0f64
+    for a in p.parts { for n in a.notes { last = last.max(n[0]+n[2]) } }
+    if last>end+0.0001 {
+        let least = bar_at(p,last-0.0002)
+        fail Problem { message:"The last note ends in bar $least. Choose $least or more." }
+    }
+    p.length = end
+    let limit = seconds(p,end)+3.0
+    p.ride.retain { row => row[0]<=limit }
+    for a in mut p.parts { a.ride.retain { row => row[0]<=limit } }
+}
+
+// The same score under other names.
+fn unnamed(p: Piece) -> Piece {
+    let q = p.clone()
+    q.title = ""; q.sections = []
+    for a in mut q.parts { a.name = "" }
+    q
+}
+/// True when both sound the same to the last sample: names don't sound, and
+/// neither does a part without notes.
+pub fn sounds_same(a: Piece, b: Piece) -> bool {
+    let x = unnamed(a); let y = unnamed(b)
+    x.parts.retain { q => !q.notes.is_empty() || q.solo }
+    y.parts.retain { q => !q.notes.is_empty() || q.solo }
+    version(x)==version(y)
+}
+pub const NOWHERE: u64 = 0xffffffffffffffff
+/// When only the faders tell a score from `base` (level, pan, mute, solo and
+/// the overall level; names and parts without notes don't count), this is
+/// where each part of `base` stands in it now.
+pub fn balance_map(p: Piece, base: Piece) -> Option<Vec<u64>> {
+    let x = unnamed(p); let y = unnamed(base)
+    let here = [i for i in 0..p.parts.len() if !p.parts[i].notes.is_empty()]
+    let out: Vec<u64> = []; let new: Vec<Part> = []; let old: Vec<Part> = []
+    for i in 0..base.parts.len() {
+        if base.parts[i].notes.is_empty() { out.push(NOWHERE); continue }
+        if new.len()==here.len() { return .None }
+        let j = here[new.len()]; let a = x.parts[j].clone(); let b = y.parts[i].clone()
+        a.gain = b.gain; a.pan = b.pan; a.mute = b.mute; a.solo = b.solo
+        out.push(j); new.push(move a); old.push(move b)
+    }
+    if new.len()!=here.len() { return .None }
+    x.parts = move new; y.parts = move old; x.master = y.master
+    if version(x)==version(y) { .Some(move out) } else { .None }
+}
+
+/// How far a finished mix stays under the loudness it was meant to have, and
+/// how far its loudest point stays under the ceiling. Both in dB.
+pub fn headroom(audio: [f32], p: Piece) -> [f64;2] {
+    let rock = p.mix=="rock"
+    let top = peak(audio,2); let level = loudness(audio,2)
+    if !level.is_finite() || top<=0.0 { return [0.0,0.0] }
+    let short = (if rock { -11.6f64 } else { -18.0f64 })+p.master+3.0-level
+    let free = 20.0*((if rock { 0.825 } else { db(-1.5) })/top).log10()
+    // A mix that reached its loudness isn't held back by the ceiling.
+    [if short>0.05 && free<0.05 { short } else { 0.0 },free.max(0.0)]
+}
+/// What moving the overall level by `delta` dB does to that mix, in dB. A
+/// limited mix first uses up what it was short of.
+pub fn overall(delta: f64, room: [f64;2]) -> f64 {
+    if delta==0.0 { 0.0 } else if room[0]>0.0 { (room[0]+delta).min(0.0) } else { delta.min(room[1]) }
+}
+
+/// The part of a score from one beat to another, as a piece of its own. A note
+/// that is already sounding begins at the start.
+pub fn some_bars(p: Piece, from: f64, to: f64) -> Piece {
+    let q = p.clone(); let size = to-from
+    q.length = size; q.ride = []
+    q.tempo = moved(p.tempo,from,to); q.meter = moved(p.meter,from,to)
+    q.sections = []
+    for mark in p.sections {
+        if mark.beat>=to { break }
+        if mark.beat<=from { q.sections = [SectionMark { beat:0.0,label:mark.label.clone() }] }
+        else { q.sections.push(SectionMark { beat:mark.beat-from,label:mark.label.clone() }) }
+    }
+    for i in 0..p.parts.len() {
+        let a = p.parts[i]
+        q.parts[i].notes = []; q.parts[i].techniques = []; q.parts[i].ride = []
+        for j in 0..a.notes.len() {
+            let n = a.notes[j]; let start = n[0].max(from); let end = (n[0]+n[2]).min(to)
+            if end-start<0.001 { continue }
+            q.parts[i].notes.push([start-from,n[1],end-start,n[3]])
+            q.parts[i].techniques.push(a.techniques[j].clone())
+        }
+        q.parts[i].bend = moved(a.bend,from,to)
+        // Each controller goes on with the value it had.
+        let cc: Vec<Vec<f64>> = []; let seen: Vec<f64> = []
+        for row in a.cc { if !seen.contains(row[1]) { seen.push(row[1]) } }
+        for number in seen {
+            let own = [row.clone() for row in a.cc if row[1]==number]
+            cc.append_move(moved(own,from,to))
+        }
+        cc.sort_by { x,y => if x[0]<y[0] { .Less } else if x[0]>y[0] { .Greater } else { .Equal } }
+        q.parts[i].cc = move cc
+    }
+    q
+}
+fn moved(rows: [Vec<f64>], from: f64, to: f64) -> Vec<Vec<f64>> {
+    let out: Vec<Vec<f64>> = []
+    for row in rows {
+        if row[0]>=to { break }
+        let next = row.clone(); next[0] = (row[0]-from).max(0.0)
+        if row[0]<=from { out = [move next] } else { out.push(move next) }
+    }
+    out
+}
+/// The samples between two times, with five milliseconds of fade at a cut.
+pub fn excerpt(audio: [f32], from: f64, to: f64) -> Vec<f32> {
+    let total = audio.len()/2
+    let a = std.num.min(frames(from.max(0.0)),total); let b = std.num.min(frames(to.max(0.0)),total)
+    if b<=a { return [] }
+    let y = audio[2*a..2*b].to_vec(); let n = b-a; let soft = std.num.min(240u64,n/2)
+    for i in 0..soft {
+        let g = (i.to_f64()/soft.to_f64()).to_f32()
+        for c in 0..2u64 {
+            if a>0 { y[2*i+c] *= g }
+            if b<total { y[2*(n-1-i)+c] *= g }
+        }
+    }
+    y
+}
+
+test "bars follow every meter" {
+    let p = Piece { format:1,parts:[],length:22.0,meter:[[0.0,4.0,4.0],[8.0,3.0,4.0],[14.0,6.0,8.0]] }
+    for (n,at) in [(1u64,0.0f64),(2,4.0),(3,8.0),(4,11.0),(5,14.0),(6,17.0)] {
+        assert bar_start(p,n)==at && bar_at(p,at)==n && bar_at(p,at+0.5)==n
+    }
+    assert bar_count(p)==7
+    let lines = bar_ticks(p,13.0,17.5)
+    assert lines.len()==15 && lines[0].bar==4 && lines[3].bar==5 && lines[4].beat==14.5 && lines[9].bar==6
+}
+test "a tempo keeps everything on its beat" {
+    let p = Piece { format:1,length:16.0,tempo:[[0.0,500000.0],[8.0,1000000.0]],parts:[Part { notes:[[0.0,60.0,1.0,70.0]],techniques:[""],ride:[[1.0,-3.0],[6.0,0.0]] }] }
+    set_tempo(mut p,60.0)?
+    assert bpm(p)==60.0 && p.tempo[1][1]==2000000.0 && p.parts[0].ride[0][0]==2.0 && p.parts[0].ride[1][0]==12.0
+    assert !(try { set_tempo(mut p,0.0)?; true } catch { _ => false })
+}
+test "a length never cuts a note" {
+    let p = Piece { format:1,length:16.0,parts:[Part { notes:[[8.0,60.0,4.0,70.0]],techniques:[""] }] }
+    assert !(try { set_bars(mut p,2)?; true } catch { _ => false })
+    set_bars(mut p,3)?
+    assert p.length==12.0
+}
+test "a passage begins with what is sounding" {
+    let p = Piece { format:1,length:16.0,tempo:[[0.0,500000.0],[6.0,400000.0]],parts:[Part { notes:[[0.0,60.0,5.0,70.0],[4.0,62.0,1.0,71.0],[7.0,64.0,4.0,72.0]],techniques:["","pick",""],cc:[[0.0,64.0,127.0],[1.0,1.0,20.0],[5.0,64.0,0.0]] }] }
+    let q = some_bars(p,4.0,8.0); let a = q.parts[0]
+    assert q.length==4.0 && a.notes==[[0.0,60.0,1.0,70.0],[0.0,62.0,1.0,71.0],[3.0,64.0,1.0,72.0]] && a.techniques[1]=="pick"
+    assert q.tempo==[[0.0,500000.0],[2.0,400000.0]]
+    assert a.cc.len()==3 && a.cc[2]==[1.0,64.0,0.0]
+}
+test "names and empty parts don't sound" {
+    let p = Piece { format:1,length:4.0,parts:[Part { notes:[[0.0,60.0,1.0,70.0]],techniques:[""] }] }
+    let q = p.clone(); q.title = "Other"; q.parts[0].name = "Lead"; q.parts.push(Part { instrument:"bell-synth" })
+    assert sounds_same(p,q) && balance_map(q,p)==.Some([0u64])
+    q.parts[0].gain = -3.0
+    assert !sounds_same(p,q)
+    let r = p.clone(); r.master = -6.0; r.parts[0].mute = true
+    r.parts.insert(0,Part {})?
+    assert balance_map(r,p)==.Some([1u64])
+    r.parts[1].notes[0][1] = 61.0
+    assert balance_map(r,p) is .None
+}

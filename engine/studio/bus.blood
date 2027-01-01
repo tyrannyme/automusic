@@ -1,0 +1,111 @@
+namespace studio
+
+// Reflected edges, including the end sample, like scipy.ndimage.
+fn mirror(i: i64, n: u64) -> u64 {
+    if i<0 { return (-1-i).to_u64() }
+    if i.to_u64()>=n { return 2*n-1-i.to_u64() }
+    i.to_u64()
+}
+
+fn box(x: [f32], width: u64) -> Vec<f32> {
+    let sum = 0.0f64
+    let left = (width/2).to_i64()
+    for i in 0..width { sum += x[mirror(i.to_i64()-left,x.len())].to_f64() }
+    let y = Vec.filled(x.len(),0.0f32)
+    for i in 0..x.len() {
+        y[i] = (sum/width.to_f64()).to_f32()
+        let j = i.to_i64()-left
+        sum += x[mirror(j+width.to_i64(),x.len())].to_f64()-x[mirror(j,x.len())].to_f64()
+    }
+    y
+}
+
+// The front of the decreasing queue is the linked maximum in the lookahead window.
+fn compress(x: [f32], ch: u64, rock: bool) -> Vec<f32> {
+    let radius = if rock { 460u64 } else { 720u64 }
+    let limit = if rock { 0.295f32 } else { 0.47f32 }
+    let power = if rock { 0.65f32 } else { 0.74f32 }
+    let n = x.len()/ch
+    let g = Vec.filled(n,1.0f32)
+    let queue = [0u64; 1442]
+    let head = 0u64
+    let tail = 0u64
+    for i in 0..n+radius {
+        if i<n {
+            let v = x[i*ch].abs().max(x[i*ch+ch-1].abs())
+            while tail>head {
+                let j = queue[(tail-1)%1442]
+                if x[j*ch].abs().max(x[j*ch+ch-1].abs())>v { break }
+                tail -= 1
+            }
+            queue[tail%1442] = i
+            tail += 1
+        }
+        if i>=radius {
+            if queue[head%1442]+2*radius<i { head += 1 }
+            let j = queue[head%1442]
+            let v = x[j*ch].abs().max(x[j*ch+ch-1].abs())
+            if v>limit { g[i-radius] = compression_power(limit/v,power) }
+        }
+    }
+    if rock { box(box(g,400),290) } else { box(box(g,401),399) }
+}
+
+fn envelope(p: Piece, x: [f32], ch: u64, offset: u64, looping: bool) -> Vec<f32> {
+    let rock = p.mix=="rock"
+    let g = if !p.compressor && !rock { Vec.new<f32>() }
+        else if !looping { compress(x,ch,rock) }
+        else {
+            let around = Vec.filled(x.len()+4800*ch,0.0f32)
+            for i in 0..around.len() { around[i] = x[(i+x.len()-2400*ch)%x.len()] }
+            let wrapped = compress(around,ch,rock)
+            wrapped[2400..2400+x.len()/ch].to_vec()
+        }
+    let drive = if rock { 2.52f32 } else { p.drive.to_f32() }
+    let env = Vec.filled(x.len(),1.0f32)
+    for i in 0..x.len() {
+        let base = if g.len()>0 { g[i/ch] } else { 1.0f32 }
+        let hot = x[i]*base*drive
+        env[i] = if hot==0.0 { base } else { base*(saturation(hot)/hot) }
+    }
+    automate(mut env,p.ride,false,offset,ch)
+    env
+}
+
+fn rock_level(mut y: [f32], part: Part) {
+    let levels: Vec<f32> = []
+    let top = 0.0f32
+    let scratch = Vec.filled(19200,0.0f32)
+    for j in 0..y.len()/19200 {
+        for i in 0u64..19200 {
+            let sample = y[j*19200+i]
+            scratch[i] = sample*sample
+        }
+        let rms = (pairwise(scratch)/19200.0).sqrt()
+        top = top.max(rms)
+        levels.push(rms)
+    }
+    if top==0.0 { return }
+    let active: Vec<f32> = []
+    for rms in levels { if rms>top*0.1 { active.push(rms) } }
+    let usual = percentile(mut active,0.87)
+    let gain = (0.17*db(((part.gain+position(part.instrument))*1000000.0).round_ties_even()/1000000.0)).to_f32()/usual
+    for a in mut y { a *= gain }
+    if part.instrument=="rock-kit" || part.instrument=="lead-guitar" {
+        let high = y.to_vec()
+        cut_stereo(mut high,if part.instrument=="rock-kit" { 6250.0 } else { 1170.0 })
+        if part.instrument=="rock-kit" {
+            let low = y.to_vec()
+            band32(mut low,110,205,2)
+            for i in 0..y.len() { y[i] += 1.45*high[i]+0.16*low[i] }
+        } else { for i in 0..y.len() { y[i] += 0.49*high[i] } }
+    }
+    let side = Vec.filled(y.len(),0.0f32)
+    for i in 0..y.len()/2 { side[i*2] = (y[i*2]-y[i*2+1])*0.5 }
+    filter(mut side,0.9822036027908325,-1.9640904664993286,0.9647239446640015,true)
+    for i in 0..y.len()/2 {
+        y[i*2] += 0.24*side[i*2]
+        y[i*2+1] -= 0.24*side[i*2]
+    }
+    automate(mut y,part.ride,false,0,2)
+}

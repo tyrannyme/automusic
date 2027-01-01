@@ -1,0 +1,263 @@
+namespace studio
+
+fn soloist(name: str) -> bool {
+    name=="neural-violin" || name=="neural-cello" || name=="neural-flute" || name=="neural-horn"
+}
+
+// Symmetric Gaussian convolution over time, with reflected ends.
+fn blur(x: [f64], width: u64, sigma: f64) -> Vec<f64> {
+    let radius = (4.0*sigma+0.5).to_u64()
+    let n = x.len()/width
+    let w = Vec.filled(radius+1,0.0f64)
+    let sum = 0.0f64
+    for i in 0..w.len() {
+        w[i] = (-0.5/(sigma*sigma)*(i*i).to_f64()).exp()
+        sum += if i==0 { w[i] } else { 2.0*w[i] }
+    }
+    for v in mut w { v /= sum }
+    let y = Vec.filled(x.len(),0.0f64)
+    for i in 0..n {
+        for c in 0..width { y[i*width+c] = x[i*width+c]*w[0] }
+        for j in 0..radius {
+            let d = (radius-j).to_i64()
+            let l = mirror(i.to_i64()-d,n)*width
+            let r = mirror(i.to_i64()+d,n)*width
+            for c in 0..width { y[i*width+c] += (x[l+c]+x[r+c])*w[radius-j] }
+        }
+    }
+    y
+}
+
+fn intonation(mut pitch: [f64], phrase: [Event], jitter: [f64]) -> Vec<f64> {
+    for i in 0..phrase.len() {
+        let e = phrase[i]
+        let edge = std.num.min(14u64,(e.b-e.a)/4)
+        let off = pitch[e.a+edge..e.b-edge].to_vec()
+        let sum = 0.0f64
+        for v in mut off { v -= e.pitch; sum += v }
+        off.sort_by { a,b => if a<b { .Less } else if a>b { .Greater } else { .Equal } }
+        let median = (off[(off.len()-1)/2]+off[off.len()/2])*0.5
+        let shift = -0.91*(0.5*median+0.5*sum/off.len().to_f64()).clamp(-0.7,0.7)
+        let reach = if e.fresh && e.b-e.a>145 { 0.13 } else { 0.055 }
+        for j in e.a..e.b {
+            let t = j.to_f64()/250.0
+            let elapsed = t-e.a.to_f64()/250.0
+            let amount = shift
+            if e.fresh || (i>0 && (e.pitch-phrase[i-1].pitch).abs()>=5.0) { amount -= reach*(-elapsed/0.045).exp() }
+            let shape = smooth((elapsed-0.014).min((e.b-1).to_f64()/250.0-0.015-t)/0.055)
+            let error = pitch[j]+amount-e.pitch
+            pitch[j] = e.pitch+error*(1.0-shape)+0.346*saturation64(error/0.38)*shape
+        }
+    }
+    let f = blur(pitch,1,0.75)
+    let noise = blur(jitter,1,0.78)
+    // One rounded phase sample can change the state of the 29 Hz high-pass filter.
+    for i in 0..f.len() { f[i] = 440.0*bend_ratio((f[i]-69.0)/12.0)*(1.0+0.00039*noise[i]) }
+    f
+}
+
+fn equalize(v: Voice, hz: f64) -> f64 {
+    if v.number==0 { linear(hz,[1200.0,1800.0,2500.0,3600.0,5000.0,8200.0,10000.0,13000.0],[0.0,-2.0,-3.7,-5.4,-5.7,-7.0,-7.0,-10.0]) }
+    else if v.number==2 { linear(hz,[900.0,1250.0,1800.0,2500.0,3600.0,5000.0,6700.0,8200.0,10000.0,13000.0],[0.0,-1.2,-2.5,-3.8,-5.5,-6.0,-7.5,-9.5,-8.5,-10.0]) }
+    else if v.number==4 { linear(hz,[800.0,1300.0,1800.0,2500.0,3600.0,5000.0,13000.0],[0.0,-2.4,-3.5,-5.6,-8.0,-7.0,-10.0]) }
+    else { linear(hz,[1000.0,2000.0,3600.0,6000.0,13000.0],[0.0,-3.0,-6.0,-8.0,-14.0]) }
+}
+
+fn spectrum(v: Voice, f: [f64], mut share: [f64]) -> Vec<f64> {
+    let low = blur(share,60,5.6)
+    for i in 0..share.len() { share[i] = 0.68*share[i]+0.32*low[i] }
+    let power = Vec.filled(f.len(),0.0f64)
+    for i in 0..f.len() {
+        let ref = 0.0f64
+        let last = 59u64
+        let count = 0u64
+        for h in 0u64..60 {
+            let hz = f[i]*(h+1).to_f64()
+            if hz<=4200.0 { last = h }
+            if hz>4200.0 && hz<6900.0 { let a = share[60*i+h]; ref += a*a; count += 1 }
+        }
+        ref = if count==0 { share[i*60+last] } else { (ref/count.to_f64()).sqrt() }
+        let sum = 0.0f64
+        for h in 0u64..60 {
+            let hz = f[i]*(h+1).to_f64()
+            let air = ref*db(v.air*(hz.max(1.0)/5500.0).log2())*(1.0-smooth((hz-14000.0)/5000.0))
+            let mix = smooth((hz-6750.0)/1140.0)
+            let gain = (share[i*60+h]*(1.0-mix)+air*mix)*db(equalize(v,hz))
+            share[i*60+h] = gain
+            sum += gain*gain
+        }
+        power[i] = 10.0*(sum*0.5).log10()
+    }
+    power
+}
+
+fn dynamics(v: Voice, phrase: [Event], level: [f64], power: [f64]) -> Vec<f64> {
+    let n = level.len()
+    let shape = blur(level,1,2.1)
+    for i in 0..n { shape[i] = 0.59*level[i]+0.41*shape[i]+power[i] }
+    let lift = Vec.filled(n,0.0f64)
+    let edge = Vec.filled(n,1.0f64)
+    for i in 0..phrase.len() {
+        let e = phrase[i]
+        let first = e.a.to_f64()/250.0
+        let end = (e.b-1).to_f64()/250.0
+        let length = e.b-e.a
+        let held = smooth((length.to_f64()/250.0-0.3)/0.2)
+        let trim = std.num.min(14u64,length/4)
+        let sum = 0.0f64
+        for j in e.a..e.b {
+            let t = j.to_f64()/250.0
+            if length>145 { shape[j] += v.swell*linear(t,[first,first+0.42*(end-first),end],[-1.5,0.4,-1.1]) }
+            if e.fresh { shape[j] -= v.bloom*held*(1.0-smooth((t-first)/0.26)) }
+            if j>=e.a+trim && j<e.b-trim { sum += std.f64.pow(10.0,shape[j]/10.0) }
+        }
+        let heard = 10.0*(sum/(length-2*trim).to_f64()).log10()
+        let gain = v.level+40.0*((e.velocity+8.0)/72.0).log10()-heard
+        let after = if i+1<phrase.len() { phrase[i+1].a } else { n }
+        for j in e.a..after {
+            lift[j] = gain
+            if j>=e.b { edge[j] = (-(j.to_f64()/250.0-end)/v.ring).exp() }
+        }
+        if e.fresh {
+            let rise = std.num.max(1u64,std.num.min((v.rise*250.0).round_ties_even().to_u64(),length/3))
+            for j in 0..rise { edge[e.a+j] *= smooth((j.to_f64()+0.5)/rise.to_f64()) }
+        }
+    }
+    let amp = blur(lift,1,4.0)
+    let env = blur(edge,1,0.66)
+    for i in 0..n { amp[i] = db(shape[i]-power[i]+amp[i])*env[i] }
+    amp
+}
+
+// Ramp complex amplitudes across each 192-sample frame. NumPy's complex64
+// multiply fuses the term containing the real part of the first operand.
+fn harmonics(f: [f64], gain: [f64], wobble: [f64]) -> Vec<f32> {
+    let rng = Noise.seed([3])
+    let re = Vec.filled(gain.len()+60,0.0f32)
+    let im = Vec.filled(gain.len()+60,0.0f32)
+    let tau = 2.0*std.f64.PI
+    for h in 0u64..60 {
+        let start = -std.f64.PI+tau*rng.uniform()
+        for i in 0..f.len() {
+            let j = 60*i+h
+            let (s,c) = (0.117*wobble[j]+start).sin_cos()
+            re[j] = (gain[j]*c).to_f32()
+            im[j] = (gain[j]*s).to_f32()
+        }
+    }
+    let out = Vec.filled(f.len()*192,0.0f32)
+    let turn = 0.0f64
+    let at = 0u64
+    while at<f.len() {
+        let end = std.num.min(at+256,f.len())
+        let active = [false;60]
+        for i in at..end+1 {
+            for h in 0u64..60 {
+                let j = i*60+h
+                if re[j]*re[j]+im[j]*im[j]>1.0e-14 { active[h] = true }
+            }
+        }
+        let sum = 0.0f64
+        let angle = turn
+        for i in at..end {
+            let next = std.num.min(i+1,f.len()-1)
+            for j in 0u64..192 {
+                let u = j.to_f32()/192.0
+                let v = 1.0f32-u
+                sum += f[i]*v.to_f64()+f[next]*u.to_f64()
+                angle = turn+tau/RATE*sum
+                let (s,c) = angle.sin_cos()
+                let a = c.to_f32()
+                let b = s.to_f32()
+                let l = a
+                let r = b
+                let y = 0.0f32
+                for h in 0u64..60 {
+                    let k = i*60+h
+                    if active[h] {
+                        let real = re[k]*v+re[k+60]*u
+                        let imag = im[k]*v+im[k+60]*u
+                        y += l.fma(imag,r*real)
+                    }
+                    let old = l
+                    l = old.fma(a,-r*b)
+                    r = old.fma(b,r*a)
+                }
+                out[192*i+j] = y
+            }
+        }
+        turn = angle.rem_euclid(tau)
+        at = end
+    }
+    out
+}
+
+fn rustle(mut y: [f32], mut rng: Noise, noise: [f64], fall: f64) needs { Fourier } {
+    let tail = [0.0f64;192]
+    let buf = [0.0f64;384]
+    let window = [0.0f64;384]
+    for j in 0u64..384 { window[j] = (std.f64.PI*(j.to_f64()+0.5)/384.0).sin() }
+    for i in 0..noise.len()/60 {
+        let ref = 0.0f64
+        for j in 52u64..60 { ref += noise[i*60+j] }
+        for j in 0u64..193 {
+            let band = if j<60 { noise[i*60+j] } else { ref/8.0*db(fall*(j.to_f64()*125.0/7000.0).log2()) }
+            let re = rng.normal()*band
+            let im = rng.normal()*band
+            if j==0 { buf[0] = re }
+            else { buf[j*2-1] = re; if j<192 { buf[j*2] = im } }
+        }
+        assert Fourier.transform64(mut buf,false)
+        let scale = 384.0/(16.0*3.0f64.sqrt())
+        for j in 0u64..192 {
+            y[i*192+j] += (buf[j]*window[j]*scale+tail[j]).to_f32()
+            tail[j] = buf[j+192]*window[j+192]*scale
+        }
+    }
+}
+
+fn sing(net: Net, v: Voice, phrase: [Event], take: u64) -> Vec<f32> needs { Fourier, std.tasks.Tasks } {
+    let t = hear(net,v,phrase,take)
+    let n = t.pitch.len()
+    let jitter = Vec.filled(n,0.0f64)
+    let phase = Vec.filled(60*n,0.0f64)
+    for e in phrase {
+        let rng = seeded(v,e,take+1000)
+        for i in e.a..e.b { jitter[i] = rng.normal() }
+        for i in e.a*60..e.b*60 { phase[i] = rng.normal() }
+    }
+    let f = intonation(mut t.pitch,phrase,jitter)
+    let power = spectrum(v,f,mut t.share)
+    let amp = dynamics(v,phrase,t.level,power)
+    for i in 0..n {
+        let factor = amp[i]*db(v.noise)/db(t.level[i])
+        for h in 0u64..60 { t.share[i*60+h] *= amp[i]; t.noise[i*60+h] *= factor }
+    }
+    let y = harmonics(f,t.share,blur(phase,60,1.4))
+    let rng = seeded(v,phrase[0],take+2000)
+    rustle(mut y,mut rng,t.noise,v.air)
+    y
+}
+
+fn solo_line(mut out: [f32], net: Net, p: Piece, part: Part, offset: u64) needs { Fourier, std.tasks.Tasks } {
+    let v = player(part.instrument)
+    let lines = voices(p,part)
+    for line in mut lines {
+        let first = 0u64
+        for i in 0..line.len() {
+            if i+1<line.len() && line[i+1].start-line[i].end<0.3 { continue }
+            let on = frames(line[first].start)
+            if on>=offset+out.len()/2 || frames(line[i].end+1.0)<offset { first = i+1; continue }
+            let start = std.num.max(on,offset)-offset
+            let skip = std.num.max(on,offset)-on
+            articulate(mut line[first..i+1])
+            let x = sing(net,v,line[first..i+1],part.take)
+            for j in skip..std.num.min(out.len()/2-start+skip,x.len()) {
+                let k = (j-skip+start)*2
+                out[k] += x[j]
+                out[k+1] = out[k]
+            }
+            first = i+1
+        }
+    }
+}

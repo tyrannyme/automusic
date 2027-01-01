@@ -1,0 +1,111 @@
+namespace studio
+
+pub struct NoteEdit {
+    part: u64, index: u64
+    remove: bool = false, pitch: Option<u64> = .None, velocity: Option<u64> = .None
+    length: Option<f64> = .None, shift: f64 = 0.0
+}
+
+pub fn changed_note(source: Piece, e: NoteEdit) -> Vec<f64> fails { Problem } {
+    if e.part>=source.parts.len() || e.index>=source.parts[e.part].notes.len() { fail Problem { message:"Choose an existing note." } }
+    let note = source.parts[e.part].notes[e.index].clone()
+    if e.remove { return note }
+    note[0] += e.shift
+    note[1] = (e.pitch ?? note[1].to_u64()).to_f64()
+    note[2] = e.length ?? note[2]
+    note[3] = (e.velocity ?? note[3].to_u64()).to_f64()
+    if !note[0].is_finite() || !note[2].is_finite() || note[0]<0.0 || note[1]>127.0 || note[2]<=0.0 || note[3]<1.0 || note[3]>127.0 {
+        fail Problem { message:"Use a nonnegative beat, pitch 0 to 127, positive length and velocity 1 to 127." }
+    }
+    note
+}
+
+// The window can keep an immutable score for undo. Indices here start at zero.
+pub fn edited(source: Piece, e: NoteEdit) -> Piece fails { Problem } {
+    let note = changed_note(source,e)?
+    let p = source.clone()
+    let part = source.parts[e.part]
+    let how = part.techniques[e.index]
+    try {
+        p.parts[e.part].notes.remove(e.index)?
+        p.parts[e.part].techniques.remove(e.index)?
+        if !e.remove {
+            p.length = p.length.max(note[0]+note[2])
+            p.parts[e.part].notes.push(move note)
+            p.parts[e.part].techniques.push(how.clone())
+            let order = note_order(p.parts[e.part])
+            let notes: Vec<Vec<f64>> = []
+            let techniques: Vec<str> = []
+            for i in order {
+                notes.push(p.parts[e.part].notes[i].clone())
+                techniques.push(p.parts[e.part].techniques[i].clone())
+            }
+            p.parts[e.part].notes = move notes
+            p.parts[e.part].techniques = move techniques
+        }
+    } catch { std.NotFound { .. } => fail Problem { message:"The note is missing." } }
+    validate(p)?
+    p
+}
+
+fn emit_note(mut w: std.json.Writer, n: [f64], how: str) {
+    w.begin_array()
+    w.f64(n[0]); w.u64(n[1].to_u64()); w.f64(n[2]); w.u64(n[3].to_u64())
+    if how!="" { w.str(how) }
+    w.end_array()
+}
+
+fn change(p: Piece, c: Catalog, a: Args) -> str needs { std.sys.Fs } fails { Problem } {
+    let path = a.files[0]
+    let script = std.text.ascii_lower_str(path).ends_with(".py") || std.text.ascii_lower_str(path).ends_with(".ts")
+    let out = a.get("out")
+    if !script && !std.text.ascii_lower_str(out).ends_with(".json") { fail Problem { message:"Choose a new file with --out FILE.json." } }
+    let at = time_arg(a.get("at"))?
+    let which: Option<u64> = if a.values.contains("part") { .Some(part_number(p,a.get("part"))?) } else { .None }
+    let key: Option<u64> = if a.values.contains("note") { .Some(pitch(a.get("note"))?) } else { .None }
+    let found = sounding(p,at,at+0.001,which,key)
+    if found.is_empty() { fail Problem { message:"No such note sounds at $at seconds. Check inspect --start for nearby notes." } }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    if found.len()>1 {
+        w.field_bool("changed",false)
+        w.key("matches"); w.begin_array()
+        for item in found { match_note(mut w,p,item,true) }
+        w.end_array()
+        w.field_str("error","Several notes sound here. Choose one with --part and --note, or narrow --at. No file was written.")
+    } else if script {
+        w.field_bool("changed",false); w.field_str("script",path)
+        w.field_str("advice","Edit this note in the source script. No file was written.")
+        w.key("edit"); match_note(mut w,p,found[0],true)
+    } else {
+        let hit = found[0]
+        let part = p.parts[hit.part]
+        let n = part.notes[hit.index]
+        let how = part.techniques[hit.index]
+        let e = NoteEdit { part:hit.part,index:hit.index,remove:a.values.contains("remove") }
+        if a.values.contains("pitch") { e.pitch = .Some(pitch(a.get("pitch"))?) }
+        if a.values.contains("velocity") {
+            let v = a.get("velocity")
+            let value = std.num.parse_i64(std.text.strip_prefix(v,"+") ?? v.clone()) ?? fail Problem { message:"Use a velocity such as 60 or +8." }
+            if v.starts_with("+") || v.starts_with("-") { value = n[3].to_i64()+std.num.clamp(value,-127i64,127i64) }
+            if !v.starts_with("+") && !v.starts_with("-") && (value<1 || value>127) { fail Problem { message:"Use velocity 1 to 127." } }
+            e.velocity = .Some(std.num.clamp(value,1i64,127i64).to_u64())
+        }
+        if a.values.contains("length") { e.length = .Some(decimal(a.get("length"))?) }
+        if a.values.contains("move") { e.shift = decimal(a.get("move"))? }
+        else if !e.remove && e.pitch is .None && e.velocity is .None && e.length is .None { fail Problem { message:"Choose --pitch, --velocity, --length, --move or --remove." } }
+        let revised = edited(p,e)?
+        let alerts = warnings(revised,c)?
+        save_text(out,"${write_piece(revised)}\n")?
+        w.field_bool("changed",true); w.field_str("file",absolute(out)?)
+        w.field_u64("part",hit.part+1); w.field_str("name",part.name)
+        w.key("before"); emit_note(mut w,n,how)
+        w.key("after")
+        if e.remove { w.null() } else {
+            emit_note(mut w,[n[0]+e.shift,(e.pitch ?? n[1].to_u64()).to_f64(),e.length ?? n[2],(e.velocity ?? n[3].to_u64()).to_f64()],how)
+        }
+        show_warnings(mut w,alerts)
+    }
+    w.end_object()
+    std.json.Writer.finish(move w)
+}

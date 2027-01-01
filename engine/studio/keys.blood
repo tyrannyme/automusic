@@ -1,0 +1,262 @@
+namespace studio
+
+// Jazz and harpsichord use the same score-dependent take rotation.
+@derive(std.Json)
+struct KeySet { samples: Vec<OrchestralSample> }
+struct KeyBanks {
+    bows: Map<str,Bow> = Map.new<str,Bow>()
+    frets: Map<str,Vec<f64>> = Map.new<str,Vec<f64>>()
+    maps: Map<str,KeySet> = Map.new<str,KeySet>()
+    recordings: Map<str,Recording> = Map.new<str,Recording>()
+}
+fn is_keys(name: str) -> bool {
+    electric(name) || name=="rock-kit" || name=="disco-kit" || name=="solo-viola" || name=="solo-violin" || name=="solo-violin-legato" || name=="acoustic-guitar" || name=="harpsichord" || name=="jazz-kit" || name=="upright-bass" || name=="vibraphone"
+}
+
+fn pick_key(rows: KeySet, name: str, note: [f64]) -> u64 {
+    if name=="acoustic-guitar" {
+        let rng = pluck_rng(note)
+        return fret(note,mut rng)-38
+    }
+    if name=="solo-violin" || name=="solo-viola" {
+        let best = 999.0f64
+        let pick = 0u64
+        for i in 0..rows.samples.len() {
+            let s = rows.samples[i]
+            let cost = (note[1]-s.midi).abs()
+            if name=="solo-viola" { cost += 0.6*(s.vel-(if note[3]>=59.0 { 0.6 } else { 0.36 })).abs() }
+            if cost<best { best = cost; pick = i }
+        }
+        return pick
+    }
+    let release = name=="harpsichord-release"
+    let jazz = !release && name!="harpsichord"
+    let best = 999.0f64
+    let choices: Vec<u64> = []
+    for i in 0..rows.samples.len() {
+        let s = rows.samples[i]
+        let cost = (note[1]-s.midi).abs()+(if jazz { 0.8*(note[3]/127.0-s.vel).abs() } else { 0.0 })
+        best = best.min(cost)
+    }
+    for i in 0..rows.samples.len() {
+        let s = rows.samples[i]
+        let cost = (note[1]-s.midi).abs()+(if jazz { 0.8*(note[3]/127.0-s.vel).abs() } else { 0.0 })
+        if cost<=best+(if jazz { 0.005 } else { 0.0 }) { choices.push(i) }
+    }
+    if release { return choices[0] }
+    let seed = (note[0]*960.0).round_ties_even().to_u64()*131+note[1].to_u64()*31+note[3].to_u64()
+    choices[(seed ^ (seed>>5u64))%choices.len()]
+}
+
+fn key_bank(name: str) -> str {
+    if name=="picked-bass" { return "electric-bass" }
+    if name=="rhythm-guitar" || name=="lead-guitar" { return "muted-guitar" }
+    if name=="disco-kit" { return "jazz-kit" }
+    if name=="solo-violin-legato" { "solo-violin" } else { name.clone() }
+}
+
+fn load_keys(p: Piece, packs: [Pack]) -> KeyBanks needs { Mpeg, auto.formats.Reader, std.sys.Env,std.sys.Process, std.sys.Fs } fails { Problem } {
+    let banks = KeyBanks {}
+    for part in p.parts {
+        let name = key_bank(part.instrument)
+        if !is_keys(name) || banks.maps.contains(name) { continue }
+        let pack_id = if name=="muted-guitar" { "electric-guitar" } else { name.clone() }
+        let bank = pack(pack_id,packs)?
+        let archives: Vec<zip.Archive> = []
+        let rows = try { std.json.decode<Map<str,KeySet>>(std.sys.Fs.read_text("${data_path()?}/maps/$pack_id.json")?)? }
+            catch { _ => fail Problem { message:"Cannot load maps/$pack_id.json." } }
+        let entries = rows.into_entries()
+        for (id,set) in move entries {
+            for item in p.parts {
+                if key_bank(item.instrument)!=name || item.mute { continue }
+                if electric(name) || item.instrument=="disco-kit" || name=="rock-kit" {
+                    for s in set.samples {
+                        let key = "$name/${s.file}"
+                        if !banks.recordings.contains(key) {
+                            let data = member(bank,s.file,mut archives)?
+                            banks.recordings.insert(move key,compressed(data,s.file)?)
+                        }
+                    }
+                    continue
+                }
+                for note in item.notes {
+                    if note.len()<4 || note[0]<0.0 || note[0]>1.0e12 || note[1]<0.0 || note[1]>127.0 || note[3]<1.0 || note[3]>127.0 { fail Problem { message:"Invalid recorded note." } }
+                    let sample = set.samples[pick_key(set,id,note)]
+                    let file = sample.file
+                    let key = "$name/$file"
+                    if name=="acoustic-guitar" {
+                        if !banks.frets.contains(key) {
+                            let data = member(bank,file,mut archives)?
+                            banks.frets.insert(move key,guitar_source(compressed(data,file)?,sample.midi))
+                        }
+                    } else if name=="solo-viola" {
+                        if !banks.bows.contains(key) {
+                            let data = member(bank,file,mut archives)?
+                            banks.bows.insert(move key,viola_source(compressed(data,file)?,sample.midi))
+                        }
+                    } else if !banks.recordings.contains(key) {
+                        let data = member(bank,file,mut archives)?
+                        banks.recordings.insert(move key,compressed(data,file)?)
+                    }
+                }
+            }
+            banks.maps.insert(move id,move set)
+        }
+    }
+    banks
+}
+
+fn jazz_kit(raw: Recording, pitch: u64, velocity: f64) -> Vec<f32> {
+    let db_level = match pitch {
+        36 => -24.8, 37 => -32.0, 38 => -30.7, 39 => -32.0, 40 => -31.0, 42 => -36.0,
+        44 => -33.6, 45 => -29.0, 46 => -37.0, 48 => -29.0, 49 => -38.0,
+        51 => -35.6, 53 => -35.0, _ => -35.7
+    }
+    let pan: f64 = match pitch {
+        42 => -0.22, 44 => -0.22, 46 => -0.22, 51 => 0.23, 53 => 0.22, 59 => -0.14,
+        48 => -0.15, 45 => 0.18, _ => 0.0
+    }
+    let gain = (db(db_level)*(velocity/66.0).pow(1.27)).to_f32()
+    let level = if raw.mono { rms(channel(raw.pcm,0),4608) } else { rms(raw.pcm,9216) }
+    let y = raw.pcm.clone()
+    for i in 0..y.len() { y[i] = 0.32*saturation(y[i]*gain/level.max(0.008)/0.32) }
+    for i in 0..y.len()/2 {
+        let middle = (y[i*2]+y[i*2+1])*0.5
+        if !raw.mono {
+            for c in 0u64..2 { y[i*2+c] = 0.68*y[i*2+c]+0.32*middle }
+        }
+        y[i*2] *= (1.0-pan).to_f32()
+        y[i*2+1] *= (1.0+pan).to_f32()
+    }
+    y
+}
+
+fn jazz(raw: Recording, s: OrchestralSample, note: [f64], dur: f64, vib: bool) -> Vec<f32> {
+    let step = std.f64.pow(2.0,(note[1]-s.midi-s.tune*0.01)/12.0)
+    let release = if vib { 0.065 } else { 0.037 }
+    let source = Vec.filled(raw.pcm.len()/2,0.0f64)
+    for i in 0..source.len() { source[i] = raw.pcm[2*i].to_f64() }
+    prefilter(mut source)
+    let n = std.num.min(((source.len()-1).to_f64()/step).to_u64(),frames(dur+5.0*release))
+    let x = Vec.filled(n,0.0f32)
+    for i in 0..n { x[i] = cubic(source,i.to_f64()*step) }
+    let level = if vib { -25.6-((note[1]-69.0)*0.13).clamp(-1.0,3.0) } else { -22.3 }
+    let gain = db(level)*(note[3]/70.0).pow(1.38)
+    let r = rms(x,7392)
+    let factor = if vib { gain/r.max(0.006).to_f64() }
+        else if r<0.006 { (gain/0.006).to_f32().to_f64() }
+        else { (gain.to_f32()/r).to_f64() }
+    let pan = if vib { ((note[1]-72.0)*0.014).clamp(-0.25,0.25) } else { 0.0 }
+    let y = Vec.filled(2*n,0.0f32)
+    for i in 0..n {
+        let t = i.to_f64()/RATE
+        let tail = (t-dur).max(0.0)
+        let v = (x[i].to_f64()*factor).to_f32()
+        v = (v.to_f64()*(-(tail-0.009*(1.0-(-tail/0.009).exp()))/release).exp()).to_f32()
+        if vib {
+            let rotor = (2.0*std.f64.PI*(3.93*t+note[0]*0.57)).sin()
+            v = (v.to_f64()*(1.0+0.094*rotor*(t/0.17).min(1.0))).to_f32()
+        } else { v = 0.30*saturation(v/0.30) }
+        y[i*2] = v*(1.0-pan).to_f32()
+        y[i*2+1] = v*(1.0+pan).to_f32()
+    }
+    y
+}
+
+fn balance(mut x: [f32], key: f64) {
+    let r = [0.0f32,0.0]
+    for i in 0..x.len() { r[i%2] += x[i]*x[i] }
+    for c in 0u64..2 { r[c] = (r[c]/(x.len()/2).to_f32()+1.0e-12).sqrt() }
+    let mean = ((r[0]*r[0]+r[1]*r[1])*0.5).sqrt()
+    let pan = ((key-56.0)*0.011).clamp(-0.22,0.22)
+    for c in 0u64..2 { r[c] = compression_power(mean/r[c],0.75) }
+    for i in 0..x.len()/2 {
+        let a = x[i*2]*r[0]
+        let b = x[i*2+1]*r[1]
+        let middle = (a+b)*0.5
+        x[i*2] = (0.78*a+0.22*middle)*(1.0-pan).to_f32()
+        x[i*2+1] = (0.78*b+0.22*middle)*(1.0+pan).to_f32()
+    }
+}
+
+fn quill(raw: Recording, s: OrchestralSample, release: Recording, note: [f64], dur: f64, left: bool) -> Vec<f32> {
+    let pitch = note[1]
+    let v = note[3]
+    let step = std.f64.pow(2.0,(pitch-s.midi-s.tune*0.01)/12.0)
+    let x = resample(raw.pcm,1000,(1000.0*step).round_ties_even().to_u64())
+    let rel = release.pcm.clone()
+    balance(mut x,pitch)
+    balance(mut rel,pitch)
+    let ref = rms(x,33600).to_f64().max(0.0001)
+    let rel_ref = rms(rel,9600).to_f64().max(0.0001)
+    let damp = 0.042+0.048*((56.0-pitch)/32.0).clamp(0.0,1.0)
+    let stop = frames(dur)
+    let n = std.num.min(x.len()/2,frames(dur+5.8*damp))
+    let y = Vec.filled(std.num.max(n*2,stop*2+rel.len()),0.0f32)
+    let reg = linear(pitch,[24.0,36.0,48.0,60.0,72.0,84.0],[1.4,0.9,0.4,0.0,-0.9,-1.8])
+    let gain = db(-23.0+reg-(if left { 0.8 } else { 0.0 }))*(v/70.0).pow(0.52)
+    for i in 0..n*2 { y[i] = x[i]*(gain/ref).to_f32() }
+    if v<90.0 {
+        let hz = linear(v,[20.0,90.0],[7200.0,18000.0])
+        let w = (std.f64.PI*hz/RATE).tan()
+        let b = w/(1.0+w)
+        let a = (w-1.0)/(w+1.0)
+        let blend = ((90.0-v)/70.0).clamp(0.0,1.0)*0.45
+        for c in 0u64..2 {
+            let z = 0.0f64
+            for i in 0..n {
+                let j = 2*i+c
+                let output = y[j].to_f64()*b+z
+                z = y[j].to_f64()*b-output*a
+                y[j] = (((1.0-blend).to_f32()*y[j]).to_f64()+blend*output).to_f32()
+            }
+        }
+    }
+    if stop<n {
+        for i in stop..n {
+            let z = (i-stop).to_f32()/48000.0
+            let factor = exp32(-(z-0.008*(1.0-exp32(-z/0.008)))/damp.to_f32())
+            y[2*i] *= factor
+            y[2*i+1] *= factor
+        }
+    }
+    let at = std.num.min(stop,std.num.max(480u64,x.len()/2)-480)
+    let energy = (rms(x[at*2..],960).to_f64()/ref).min(1.0)
+    let rel_gain = (gain*db(-25.5)*(0.45+0.55*energy)/rel_ref).to_f32()
+    for i in 0..rel.len() { y[stop*2+i] += rel[i]*rel_gain }
+    let width = std.num.min(y.len()/2,1200u64)
+    for i in 0..width {
+        let j = y.len()-2*(width-i)
+        let gain_end = ramp(i,width,1.0,0.0)
+        y[j] *= gain_end
+        y[j+1] *= gain_end
+    }
+    y
+}
+
+fn play_keys(keys: KeyBanks, part: Part, note: [f64], dur: f64) -> Vec<f32> {
+    let name = part.instrument
+    if name=="disco-kit" { return disco(keys,note) }
+    if keys.maps.get_view(name) is .Some(rows) {
+        if name=="rock-kit" {
+            let var = variation(note)
+            let v = note[3]
+            let layer = if v>=96.0 || (v>82.0 && var==2) { 0.89 } else if v>72.0 { 0.74 } else { 0.54 }
+            let n = note[1].clamp(36.0,59.0).to_u64()
+            let file = rows.samples[drum_sample(rows,n,layer)].file
+            if keys.recordings.get_view("$name/$file") is .Some(raw) { return drum(raw,n,var,v) }
+        }
+        let sample = rows.samples[pick_key(rows,name,note)]
+        if keys.recordings.get_view("$name/${sample.file}") is .Some(raw) {
+            if name=="jazz-kit" { return jazz_kit(raw,sample.midi.to_u64(),note[3]) }
+            if name!="harpsichord" { return jazz(raw,sample,note,dur,name=="vibraphone") }
+            if keys.maps.get_view("harpsichord-release") is .Some(rel) {
+                let path = rel.samples[pick_key(rel,"harpsichord-release",note)].file
+                if keys.recordings.get_view("$name/$path") is .Some(tail) {
+                    return quill(raw,sample,tail,note,dur,part.left_hand)
+                }
+            }
+        }
+    }
+    []
+}

@@ -1,0 +1,28 @@
+#!/bin/bash
+# Prepare once on the reference renderer, then share the resulting files across targets.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app=${1:?Pass the built Automusic window}
+dest=${2:?Pass a fresh example directory}
+mkdir "$dest"
+cp ../songs/* "$dest/"
+"$app" --prepare "$dest"/*.ts
+(
+    cd "$dest"
+    sha256sum -c - <<'HASHES'
+a1ed281da1b09013ef3871514562c1c5ba49451708d03f7a47a62423fd069d20  air.ts
+c2f6781d8b6973d26054e197caf7084a5c67ed22b698d2ddc05c2f9846345127  air.ts.listen1
+HASHES
+    test -s air.ts.lights1
+)
+# Decode again with no recordings available. Verify every stereo frame
+# through the app's decoder before retaining only the distribution files.
+for score in "$dest"/*.ts; do
+    "$app" --prepare-layers "$score"
+    python3 tools/song.py "$score"
+    mv "$score.listen1" "$score.reference"
+    rm "$score.layers1" "$score".layers1.*.listen1
+    env AUTOMUSIC_HOME="$dest/empty" AUTOMUSIC_SAMPLES_URL="$dest/empty" "$app" --prepare "$score"
+    cmp "$score.reference" "$score.listen1"
+    rm "$score.reference" "$score.listen1" "$score.layers1" "$score".layers1.*.listen1
+done

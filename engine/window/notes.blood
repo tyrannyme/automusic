@@ -1,0 +1,355 @@
+namespace window
+
+const MOVE: u32 = 46; const ADD: u32 = 47; const REMOVE: u32 = 48; const DONE: u32 = 49
+const MUTE: u32 = 50; const SOLO: u32 = 51; const GAIN: u32 = 52; const PAN: u32 = 53
+const INSTRUMENT: u32 = 54; const SNAP: u32 = 55; const STRENGTH: u32 = 56; const LENGTH: u32 = 57
+const ROLL: u32 = 58; const DELETE: u32 = 59; const SELECT: u32 = 60
+struct Editing {
+    open: bool = false, part: u64 = 0, tool: u32 = MOVE, top: i64 = 72
+    selected: Option<u64> = .None, start: f32 = 0.0, y: f32 = 0.0
+    drag: bool = false, resize: bool = false, original: Vec<f64> = []
+    step: f64 = 0.25, length: f64 = 1.0, velocity: u64 = 72
+    request: u32 = 0, change: Option<studio.NoteEdit> = .None
+    preview: Option<studio.NoteEdit> = .None
+    follows: bool = false, nudged: u64 = 0         // presses of an arrow key that belong together
+    tone: Option<f64> = .None, lit: i64 = -1       // a key of the piano at the left
+}
+fn Player.edit_part(mut t: Player,i: u64) {
+    if i>=t.p.parts.len() { return }
+    let notes = t.p.parts[i].notes
+    let total = 0.0f64
+    for n in notes { total += n[1] }
+    let center = if notes.is_empty() { 60i64 } else { (total/notes.len().to_f64()).to_i64() }
+    t.edit = Editing { open:true,part:i,top:std.num.min(127i64,center+16) }
+    t.feedback.part = i+1
+}
+fn row_height(h: f32) -> f32 { ((h-194.0)/32.0).max(7.0) }
+fn Player.roll(t: Player,k: auto.look.Look,mut v: ui.View<auto.look.Do>,h: f32) {
+    let e = t.edit; let a = t.p.parts[e.part]
+    let c = color(e.part,t.p.parts.len()); let w = k.w; let z = row_height(h)
+    let b = beat(t.p,t.time.now); let scale = w.to_f64()*t.zoom/12.0
+    let base = h-80.0
+    rect(mut v,0.0,0.0,w,h,0x1b1b1e)
+    for j in 0..((base-114.0)/z).to_u64() {
+        let key = e.top-j.to_i64(); let y = 114.0+j.to_f32()*z
+        let pitch = (key+132)%12
+        let black = pitch==1 || pitch==3 || pitch==6 || pitch==8 || pitch==10
+        rect(mut v,0.0,y,w,z,if black { 0x1c1c20 } else { 0x242428 })
+        rect(mut v,0.0,y,60.0,z-1.0,if key==e.lit { c } else if black { 0x39393e } else { 0x5c5c64 })
+        if pitch==0 && key>=0 { label(mut v,"C${key/12-1}",10.0,y,11.0,0xffffff) }
+    }
+    let fine = if e.step>0.0 { e.step } else { 0.25 }
+    let from = (b-6.0/t.zoom).max(0.0); let to = b+6.0/t.zoom
+    let lines = studio.bar_ticks(t.p,from,to)
+    for j in 0..lines.len() {
+        let n = lines[j]; let end = if j+1<lines.len() { lines[j+1].beat } else { n.beat+1.0 }
+        let x = w*0.5+((n.beat-b)*scale).to_f32()
+        if fine<end-n.beat && fine*scale>7.0 {
+            let at = n.beat+fine
+            while at<end-0.000001 {
+                let u = w*0.5+((at-b)*scale).to_f32()
+                if u>=60.0 && u<w { rect(mut v,u,114.0,1.0,base-114.0,0x28282c) }
+                at += fine
+            }
+        }
+        if x<60.0 || x>=w { continue }
+        rect(mut v,x,114.0,1.0,base-114.0,if n.bar>0 { 0x45454a } else { 0x323237 })
+        if n.bar>0 { label(mut v,"Bar ${n.bar}",x+4.0,93.0,12.0,0xececee) }
+    }
+    label(mut v,"Strength",6.0,base+9.0,11.0,0xbebec4)
+    for j in 0..a.notes.len() {
+        let n = a.notes[j]; let x = w*0.5+((n[0]-b)*scale).to_f32(); let right = (x+(n[2]*scale).to_f32()).min(w)
+        let y = 114.0+(e.top.to_f32()-n[1].to_f32())*z
+        if right<60.0 || x>w { continue }
+        let picked = if e.selected is .Some(at) { at==j } else { false }
+        if y>=114.0 && y+z<=base {
+            let left = x.max(60.0); let width = (right-left-2.0).max(2.0)
+            if picked { rect(mut v,left-2.0,y-1.0,width+4.0,z+2.0,0xfefefe) }
+            rect(mut v,left,y+1.0,width,z-2.0,c)
+        }
+        let strength = n[3].to_f32()*0.49
+        if x>=60.0 { rect(mut v,x,h-8.0-strength,2.0,strength,if picked { 0xffffff } else { c }) }
+    }
+    rect(mut v,w*0.5,88.0,1.0,h-88.0,0xc9c9cd)
+    rect(mut v,0.0,0.0,w,52.0,0x232326)
+    rect(mut v,0.0,52.0,w,36.0,0x303033)
+    let narrow = w<1200.0
+    let x = if narrow { 140.0f32 } else { 380.0f32 }
+    if !narrow {
+        let name = auto.look.cut(mut v,t.part_name(e.part+1),auto.look.type.Type { face:17,size:22.0,line:26.0 },186.0)
+        label(mut v,name,186.0,13.0,22.0,0xf1f1f2,true)
+        auto.look.at(mut v,"part-icon",146.0,9.0) { mut v => auto.look.icon(mut v,"symbol",symbol_for(a.instrument),33.0,ink(c)) }
+    }
+    button(mut v,k,DONE,20.0,11.0,96.0,30.0,"All parts",0x38383c,auto.look.icon.LEFT)
+    auto.look.at(mut v,"sound",x,14.0) { mut v => auto.look.choice(mut v,k,"which",pretty(a.instrument),INSTRUMENT,172.0) }
+    button(mut v,k,MUTE,x+184.0,11.0,72.0,30.0,"Mute",if a.mute { 0x68686d } else { 0x38383c },auto.look.icon.SILENT)
+    button(mut v,k,SOLO,x+264.0,11.0,62.0,30.0,"Solo",if a.solo { 0x68686d } else { 0x38383c })
+    auto.look.at(mut v,"gain",x+336.0,14.0) { mut v => auto.look.slider(mut v,k,"v",GAIN,"Level",(a.gain.to_f32()+48.0)/60.0,"${a.gain.to_i64()} dB",198.0) }
+    auto.look.at(mut v,"pan",x+536.0,14.0) { mut v => auto.look.slider(mut v,k,"v",PAN,"Pan",(a.pan.to_f32()+100.0)/200.0,"${a.pan.to_i64()}",170.0) }
+    for j in 0..3u64 {
+        let id = MOVE+j.to_u32()
+        button(mut v,k,id,20.0+j.to_f32()*66.0,57.0,64.0,26.0,["Move","Add","Remove"][j],if e.tool==id { 0x55555b } else { 0x1a1a1d })
+    }
+    let snap = STEPS.find_index { x => x==e.step } ?? 2u64
+    auto.look.at(mut v,"snap",232.0,57.0) { mut v =>
+        auto.look.press(mut v,k,"button",ui.Box { w:.Fixed(115.0),h:.Fixed(26.0),align:.Center,justify:.Center },auto.look.Face { ground:.Some(ink(0x212124)),over:.Some(ink(0x38383c)),radii:auto.look.round(5.0) },auto.look.opens(SNAP_MENU,.Below,"")) { mut v =>
+            auto.look.words(mut v,"t","Snap   ${STEP_NAMES[snap]}",auto.look.type.NOTE,ink(0xf1f1f2))
+        }
+    }
+    button(mut v,k,LENGTH,359.0,57.0,112.0,26.0,"Length   ${std.text.fmt_f64_fixed_ties_even(e.length,2)}",0x212124)
+    if w>=930.0 { auto.look.at(mut v,"strength",480.0,58.0) { mut v => auto.look.slider(mut v,k,"v",STRENGTH,"Strength",e.velocity.to_f32()/127.0,"${e.velocity}",204.0,60.0) } }
+    auto.look.at(mut v,"tools",w-214.0,57.0) { mut v => auto.look.block(mut v,k,"more","",30.0,26.0,auto.look.opens(TOOLS,.Below,"More tools"),auto.look.Block { ground:ink(0x38383c),sign:auto.look.icon.MORE,ink:.Some(ink(0xcccdd2)) }) }
+    button(mut v,k,OUT,w-178.0,57.0,30.0,26.0,"−")
+    button(mut v,k,IN,w-142.0,57.0,30.0,26.0,"+")
+    button(mut v,k,SELECT,w-102.0,57.0,80.0,26.0,"Done",0xececee)
+}
+fn Player.note_touch(mut t: Player,k: auto.look.Look,q: auto.look.Touch) {
+    let i = t.edit.part; let e = t.edit.clone()
+    let h = height(k); let z = row_height(h); let scale = k.w.to_f64()*t.zoom/12.0
+    let b = beat(t.p,t.time.now)+(q.x-k.w*0.5).to_f64()/scale
+    let key = (e.top.to_f32()-std.f32.floor((q.y-114.0)/z)).clamp(0.0,127.0).to_f64()
+    if q.hand==.Wheel { t.edit.top = std.num.min(127i64,std.num.max(24i64,e.top+if q.wheel>0.0 { 3 } else { -3 })); return }
+    if q.hand==.Down {
+        if q.y<88.0 { return }
+        if q.y<114.0 { t.time.go(studio.seconds(t.p,b.max(0.0))); return }
+        if q.y>=h-80.0 { return }
+        if q.x<60.0 { t.edit.lit = key.to_i64(); t.edit.tone = .Some(key); return }
+        t.edit.selected = .None; t.edit.nudged = 0
+        for j in 0..t.p.parts[i].notes.len() {
+            let n = t.p.parts[i].notes[j]
+            if n[1]!=key || b<n[0] || b>n[0]+n[2] { continue }
+            if e.tool==REMOVE || q.right {
+                t.edit.change = .Some(studio.NoteEdit { part:i,index:j,remove:true }); t.edit.request = DELETE; return
+            }
+            t.edit.selected = .Some(j); t.edit.original = n.clone()
+            t.edit.length = n[2]; t.edit.velocity = n[3].to_u64()
+            t.edit.drag = true; t.edit.start = q.x; t.edit.y = q.y
+            t.edit.resize = (n[0]+n[2]-b)*scale<8.0
+            t.edit.preview = .Some(studio.NoteEdit { part:i,index:j })
+            return
+        }
+        if e.tool==ADD || q.clicks==2 {
+            let start = studio.on_step(b,e.step).max(0.0)
+            t.p.parts[i].notes.push([start,key,e.length,e.velocity.to_f64()])
+            t.p.parts[i].techniques.push("")
+            t.p.length = t.p.length.max(start+e.length)
+            t.edit.selected = .Some(t.p.parts[i].notes.len()-1); t.edit.request = ADD
+        }
+    }
+    if e.lit>=0 {
+        if q.hand==.Drag && key.to_i64()!=e.lit { t.edit.lit = key.to_i64(); t.edit.tone = .Some(key) }
+        if q.hand==.Up { t.edit.lit = -1 }
+        return
+    }
+    if e.drag && e.selected is .Some(j) {
+        if q.hand==.Drag {
+            let delta = (q.x-e.start).to_f64()/scale; let was = e.original
+            if e.resize { t.p.parts[i].notes[j][2] = (studio.dragged(was[0]+was[2],delta,e.step)-was[0]).max(e.step.max(studio.GRAIN)); t.edit.length = t.p.parts[i].notes[j][2] }
+            else {
+                t.p.parts[i].notes[j][0] = studio.dragged(was[0],delta,e.step)
+                t.p.parts[i].notes[j][1] = (e.original[1]-std.f64.round((q.y-e.y).to_f64()/z.to_f64())).clamp(0.0,127.0)
+            }
+        }
+        if q.hand==.Up {
+            t.edit.drag = false
+            let n = t.p.parts[i].notes[j]
+            if n!=e.original {
+                t.edit.change = .Some(studio.NoteEdit { part:i,index:j,pitch:.Some(n[1].to_u64()),shift:n[0]-e.original[0],length:.Some(n[2]) })
+                t.edit.request = MOVE
+            } else { t.p.parts[i].notes[j] = e.original.clone() }
+        }
+    }
+}
+fn Player.slider(mut t: Player,id: u32,q: auto.look.Touch) {
+    let i = t.edit.part
+    if q.hand==.Down || q.hand==.Drag {
+        let x = q.share().to_f64()
+        if id==GAIN || id==PAN { t.monitor.dragging = true; t.monitor.asked = true; t.pointer.dirty = true }
+        if id==GAIN { t.p.parts[i].gain = std.f64.round(x*60.0-48.0) }
+        if id==PAN { t.p.parts[i].pan = std.f64.round(x*200.0-100.0) }
+        if id==STRENGTH { t.edit.velocity = std.f64.round(1.0+x*126.0).to_u64() }
+    }
+    if q.hand==.Up {
+        if id==STRENGTH {
+            if t.edit.selected is .Some(j) { t.edit.change = .Some(studio.NoteEdit { part:i,index:j,velocity:.Some(t.edit.velocity) }); t.edit.request = MOVE }
+        } else { t.monitor.dragging = false; t.edit.request = id }
+    }
+}
+
+// Whether this piece can play from the parts that came with it, or from its
+// own finished recording, with the faders moved.
+fn Recording.streams(track: Recording,p: studio.Piece) -> bool needs { std.sys.Fs,std.sys.Process } {
+    if track.stream_path=="" || track.conflict || track.stream_stamp!=track.original { return false }
+    if studio.balance_map(p,track.base) is .None { return false }
+    if track.bundled || packed(track.path,track.original)!="" { return true }
+    studio.sounds_same(p,track.base) && (try { std.sys.Fs.stat("${track.stream_path}.listen1")?.len==64+4*track.stream_frames } catch { _ => false })
+}
+// Undo after a part came or went: the remarks as they were before it.
+fn review_before(path: str,stamp: str,now: studio.Review) -> Option<studio.Review> needs { std.sys.Fs } {
+    let n = now.revision; let next = now.clone()
+    while n>1 {
+        let r = try { std.json.decode<studio.Review>(std.sys.Fs.read_text("$path.review.${n-1}")?)? } catch { _ => return .None }
+        if next.version==stamp && r.version!=stamp { return .Some(move r) }
+        next = move r; n -= 1
+    }
+    .None
+}
+fn Player.keep_remarks(mut t: Player,mut track: Recording,where: [Option<u64>],undone: str) needs { std.sys.Fs } fails { studio.Problem } {
+    let r = track.feedback.saved.clone()
+    let changed = studio.follow_parts(mut r,where)
+    if undone!="" && review_before(track.path,undone,track.feedback.saved) is .Some(old) {
+        for i in 0..std.num.min(old.remarks.len(),r.remarks.len()) {
+            if r.remarks[i].text!=old.remarks[i].text || r.remarks[i].start!=old.remarks[i].start { continue }
+            r.remarks[i].part = old.remarks[i].part; r.remarks[i].parts = old.remarks[i].parts.clone(); r.remarks[i].targets = old.remarks[i].targets.clone()
+            changed = true
+        }
+    }
+    if changed { r.approved = false; track.feedback.saved = studio.post(track.path,track.feedback.stamp,r)? }
+}
+// An answer that was undone is back in the song, so its remark is kept again.
+fn Recording.kept_again(mut track: Recording,stamp: str) needs { std.sys.Fs } fails { studio.Problem } {
+    let r = track.feedback.saved.clone(); let changed = false
+    for i in 0..r.remarks.len() {
+        if r.remarks[i].decision!="undone" || r.remarks[i].attempt==0 { continue }
+        if studio.proposal(track.path,r.remarks[i].attempt)?.revised==stamp { r.remarks[i].decision = "kept"; changed = true }
+    }
+    if changed { r.approved = false; track.feedback.saved = studio.post(track.path,stamp,r)? }
+}
+// The lines keep the light they had while their notes stay the same.
+fn Player.restrand(mut t: Player,p: studio.Piece) {
+    let old = std.mem.replace(mut t.threads,strands(p))
+    if old.len()!=t.threads.len() { return }
+    for i in 0..old.len() { if old[i].start!=t.threads[i].start || old[i].key!=t.threads[i].key || old[i].length!=t.threads[i].length { return } }
+    for i in 0..old.len() { t.threads[i].envelope = old[i].envelope.clone(); t.threads[i].first = (studio.seconds(p,t.threads[i].start)*24.0).to_u64(); t.threads[i].lead = old[i].lead }
+}
+fn rearranged<T: std.Clone + std.Storable>(rows: [Vec<T>],where: [Option<u64>],count: u64) -> Vec<Vec<T>> {
+    let out: Vec<Vec<T>> = [[] for i in 0..count]
+    for i in 0..std.num.min(rows.len(),where.len()) { if where[i] is .Some(j) { if j<count { out[j] = rows[i].clone() } } }
+    out
+}
+fn Player.apply_edit(mut t: Player,mut tracks: Vec<Recording>,silent: bool,work: std.sync.Channel<Render>)
+    needs { std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,studio.Mpeg,studio.Fourier,studio.Algebra,auto.audio.Device } fails { studio.Problem } {
+    let i = t.files.take
+    let op = t.edit.request; t.edit.request = 0
+    let change = std.mem.replace(mut t.edit.change,.None)
+    let preview = std.mem.replace(mut t.edit.preview,.None)
+    let tone = std.mem.replace(mut t.edit.tone,.None)
+    let follows = t.edit.follows; t.edit.follows = false
+    if op!=MOVE { t.edit.nudged = 0 }
+    if !silent && !t.time.playing {
+        let strike = if op==ADD {
+            Option.Some(studio.NoteEdit { part:t.edit.part,index:t.p.parts[t.edit.part].notes.len()-1 })
+        } else if change is .Some(n) { Option.Some(n) } else { preview }
+        let serial = t.listen_state.serial+if op==0 { 0 } else { 1 }
+        if tone is .Some(key) && t.edit.part<t.p.parts.len() {
+            let one = t.p.clone(); let a = t.p.parts[t.edit.part].clone()
+            a.notes = [[0.0,key,1.0,t.edit.velocity.to_f64()]]; a.techniques = [""]; a.mute = false; a.solo = false
+            one.parts = [move a]
+            let _ = work.send(Render { serial,score:move one,strike:.Some(studio.NoteEdit { part:0,index:0 }) })
+        } else if strike is .Some(n) && !n.remove {
+            let _ = work.send(Render { serial,score:t.p.clone(),strike:.Some(n) })
+        }
+    }
+    if op==0 { return }
+    t.prepare_path(mut tracks[i])?
+    let before = tracks[i].mix.score.clone()
+    let prior = studio.preserve(tracks[i].path,before)?
+    if op==REVERT { t.p = studio.original_score(tracks[i].path)?; t.close_panels() }
+    if op==RESTORE {
+        let base = tracks[i].base; let where = studio.matched_parts(base.parts,t.p.parts)
+        t.p.room = base.room; t.p.master = base.master
+        for n in 0..where.len() {
+            let .Some(j) = where[n] else { continue }
+            let b = base.parts[n]
+            t.p.parts[j].gain = b.gain; t.p.parts[j].pan = b.pan
+            t.p.parts[j].mute = b.mute; t.p.parts[j].solo = b.solo
+        }
+    }
+    if op==UNDO || op==REDO {
+        let now = Step { stamp:prior.clone(),time:t.time.now }
+        let step = if op==UNDO { tracks[i].history.undo(move now) } else { tracks[i].history.redo(move now) }
+        let .Some((_,was)) = step else { return }
+        t.p = studio.snapshot(tracks[i].path,was.stamp)?
+    }
+    let p = if change is .Some(n) { studio.edited(before,n)? } else { studio.read_piece(studio.write_piece(t.p))? }
+    // Keep the hand on the note it had. It may stand elsewhere in the list now.
+    let hand = if op==MOVE && change is .Some(n) { studio.changed_note(before,n)? }
+        else if op==ADD { t.p.parts[t.edit.part].notes[t.p.parts[t.edit.part].notes.len()-1].clone() } else { [] }
+    if op!=LOOP && op!=UNDO && op!=REDO && !(follows && tracks[i].history.can_undo()) {
+        tracks[i].history.did("Edit",Step { stamp:prior.clone(),time:t.time.now })
+    }
+    let where = if op==REVERT { studio.matched_parts(before.parts,p.parts) } else { studio.carried(before.parts,p.parts) }
+    let quiet = op!=LOOP && studio.sounds_same(before,p)
+    let looped = if op==LOOP { !t.looped } else { t.looped }
+    let streams = !looped && tracks.len()==1 && tracks[i].streams(p)
+    if op!=LOOP {
+        tracks[i].keep_work(p,streams)?
+        t.files.refresh = true
+    }
+    let previous = std.mem.replace(mut tracks[i].mix,studio.score_only(p))
+    t.p = p.clone()
+    t.looped = looped
+    let stamp = studio.version(p)
+    if stamp!=tracks[i].feedback.stamp { tracks[i].feedback.saved.approved = false; tracks[i].feedback.stamp = stamp.clone() }
+    if op==REDO { tracks[i].kept_again(stamp)? }
+    if before.parts.len()!=p.parts.len() {
+        t.keep_remarks(mut tracks[i],where,if op==UNDO { prior } else { "" })?
+        t.levels = rearranged(t.levels,where,p.parts.len())
+        t.first = 0; t.mixer.first = 0
+        if t.edit.open {
+            let now:Option<u64> = if t.edit.part<where.len() { where[t.edit.part].clone() } else { .None }
+            if now is .Some(j) { t.edit.part = j } else { t.edit = Editing {} }
+        }
+    }
+    let part = t.feedback.part
+    t.feedback = tracks[i].feedback.clone()
+    if t.edit.open { t.feedback.part = t.edit.part+1 } else if part<=p.parts.len() { t.feedback.part = part }
+    t.modified = stamp!=tracks[i].original
+    t.undo = tracks[i].history.can_undo(); t.redo = tracks[i].history.can_redo()
+    t.edit.selected = .None
+    if !hand.is_empty() {
+        let notes = p.parts[t.edit.part].notes
+        for j in 0..notes.len() { if notes[j]==hand { t.edit.selected = .Some(j) } }
+    }
+    t.restrand(p)
+    t.time.long = studio.seconds(p,p.length)+if t.looped { 0.0 } else { 3.0 }
+    if op==ADD_PART { t.mixer.open = false; t.edit_part(p.parts.len()-1); t.edit.tool = ADD }
+    let fader = op==GAIN || op==PAN || op==MUTE || op==SOLO || op==RESTORE || op==MASTER
+    if tracks[i].bundled && streams {
+        t.monitor.where = studio.balance_map(p,tracks[i].base) ?? []
+        t.monitor.asked = true
+        return
+    }
+    if quiet && (!t.listen_state.waiting || studio.all_stay(where)) {
+        // Nothing to hear. The mix goes on under its new names.
+        tracks[i].mix = move previous
+        tracks[i].mix.score = p.clone()
+        if !studio.all_stay(where) || before.parts.len()!=p.parts.len() {
+            if !tracks[i].mix.dry.is_empty() { tracks[i].mix.dry = rearranged(tracks[i].mix.dry,where,p.parts.len()) }
+            let now = if t.monitor.where.is_empty() { [n for n in 0..before.parts.len()] } else { t.monitor.where.clone() }
+            t.monitor.where = [if n<where.len() && where[n] is .Some(j) { j } else { studio.NOWHERE } for n in now]
+        }
+        return
+    }
+    if !fader { t.monitor = Monitor { serial:t.monitor.serial+1 } } else { t.monitor.asked = true }
+    tracks[i].bundled = streams
+    if streams {
+        // Back to the recording it came with, and only its faders moved.
+        tracks[i].pcm = []
+        t.monitor = Monitor { serial:t.monitor.serial+1,asked:t.modified }
+        t.listen_state = Listen { serial:t.listen_state.serial+1,requested:true,waiting:true }
+        return
+    }
+    t.rerender(tracks,p,move previous,work)
+}
+// The mix that plays keeps playing until the new one is ready.
+fn Player.rerender(mut t: Player,tracks: Vec<Recording>,p: studio.Piece,move previous: studio.Timeline,work: std.sync.Channel<Render>) {
+    let i = t.files.take
+    let reuse = !previous.audio.is_empty() && previous.options.looping==t.looped
+    let serial = t.listen_state.serial+1
+    t.listen_state = Listen { serial,waiting:true,ready:!tracks[i].pcm.is_empty() || t.listen_state.ready,partial:t.listen_state.partial && !tracks[i].pcm.is_empty() }
+    t.work.serial = serial; t.work.busy = "Rendering edit…"
+    let other: Option<studio.Piece> = if tracks.len()==2 { Option.Some(tracks[1-i].mix.score.clone()) } else { .None }
+    let _ = work.send(Render { path:tracks[i].path.clone(),serial,score:p.clone(),looped:t.looped,other:move other,
+        previous:if reuse { .Some(move previous) } else { .None } })
+}

@@ -1,0 +1,271 @@
+namespace studio
+
+fn electric(name: str) -> bool {
+    name=="picked-bass" || name=="electric-bass" || name=="muted-guitar" || name=="rhythm-guitar" || name=="lead-guitar"
+}
+
+fn nearest_wire(rows: KeySet, pitch: f64, second: bool) -> u64 {
+    let a = 0u64
+    let b = 0u64
+    let best = 999.0
+    let next = 999.0
+    for i in 0..rows.samples.len() {
+        let d = (pitch-rows.samples[i].midi).abs()
+        if d<best { b = a; next = best; a = i; best = d }
+        else if d<next { b = i; next = d }
+    }
+    if second && next<=3.0 { b } else { a }
+}
+
+fn gate64(mut x: Vec<f64>, dur: f64, release: f64) {
+    x.truncate(std.num.min(x.len(),((dur+release*7.0)*RATE).to_u64()))
+    let end = frames(dur)
+    let width = std.num.min(x.len(),80u64)
+    for i in 0..x.len() {
+        if i>=end { x[i] *= (-(i-end).to_f64()/(RATE*release)).exp() }
+        if i+width>=x.len() && width>1 { x[i] *= 1.0-(i+width-x.len()).to_f64()/(width-1).to_f64() }
+    }
+}
+
+fn phase_of(x: [f64], angle: [f64], span: u64) -> f64 {
+    let re = [0.0f64;8]
+    let im = [0.0f64;8]
+    for i in 0..std.num.min(x.len(),span) {
+        re[i%8] = x[i].fma(angle[i].cos(),re[i%8])
+        im[i%8] = x[i].fma(-angle[i].sin(),im[i%8])
+    }
+    for stride in [4u64,2,1] {
+        for i in 0..stride { re[i] += re[i+stride]; im[i] += im[i+stride] }
+    }
+    im[0].atan2(re[0])
+}
+
+fn wire(mut y: [f32], raw: Recording, step: f64, note: [f64], dur: f64, name: str) {
+    let picked = name=="picked-bass"
+    let bass = name!="muted-guitar"
+    let x = shifted(raw,step)
+    let v = note[3]
+    let rel = if bass { 0.014 } else { 0.02 }
+    let n = std.num.min(x.len(),((dur+rel*7.0)*RATE).to_u64())
+    let pair = Vec.filled(n*2,0.0f64)
+    if bass {
+        color64(mut x,65.0,true)
+        color64(mut x,5550.0,false)
+        let scale = 1.05/bass_level(x).max(0.0001)
+        let w = Vec.filled(x.len(),0.0f64)
+        let freq = 2.0*std.f64.PI*440.0*std.f64.pow(2.0,(note[1]-69.0)/12.0)
+        for i in 0..x.len() {
+            x[i] = 0.126*saturation64(x[i]*scale)
+            w[i] = freq*(i.to_f64()/RATE)
+        }
+        let angle = phase_of(x,w,8640)
+        for i in 0..x.len() {
+            let t = i.to_f64()/RATE
+            x[i] += (0.118*(w[i]+angle).cos()+0.021*(2.0*w[i]+angle*2.0).cos())*(t/0.009).min(1.0)*(-t*1.4).exp()
+        }
+        let gain = 0.121/bass_level(x).max(0.0001)
+        for a in mut x { a *= gain }
+        if picked {
+            gate64(mut x,dur,0.011)
+            let band = x.clone()
+            band64(mut band,85,205)
+            let high = butter(335.0,true)
+            for i in 0..std.num.min(x.len(),y.len()/2) {
+                let value = x[i]+(0.065*saturation64(12.0*high.step(x[i]))+0.72*band[i])
+                y[i*2] += value.to_f32()*(v/94.0).pow(1.28).to_f32()
+                y[i*2+1] = y[i*2]
+            }
+            return
+        }
+        for i in 0..n { pair[i*2] = x[i]; pair[i*2+1] = x[i] }
+    } else {
+        color64(mut x,265.0,true)
+        boost64(mut x,1750.0,1.3)
+        let scale = 0.76/amplitude(x,4080).max(0.0001)
+        for a in mut x { a = 0.13*(a*scale).tanh() }
+        color64(mut x,7100.0,false)
+        let z = Vec.filled(x.len()*2,0.0f64)
+        for i in 0..x.len() {
+            z[2*i] = x[i]
+            z[2*i+1] = x[i]+0.33*x[(i+x.len()-522%x.len())%x.len()]
+        }
+        let g = 0.038/amplitude(z,7680).max(0.0001)
+        for i in 0..pair.len() { pair[i] = z[i]*g }
+    }
+    let strength = (v/94.0).pow(1.18)
+    for c in 0u64..2 {
+        let f = butter(920.0,true)
+        for i in 0..std.num.min(n,y.len()/2) {
+            let j = i*2+c
+            let value = pair[j]*(-(i.to_f64()/RATE-dur).max(0.0)/rel).exp()
+            if !bass && v<58.0 { value = f.step(value) }
+            y[j] = (y[j].to_f64()+value*strength).to_f32()
+        }
+    }
+}
+
+fn direct(raw: Recording) -> Vec<f32> {
+    let x = channel(raw.pcm,0)
+    tone(mut x,62.0,true)
+    let g = 0.76f32/rms(x,6000).max(0.0001)
+    for a in mut x { a *= g }
+    x
+}
+
+fn rhythm(raw: [f32], step: f64, note: [f64], dur: f64, second: bool) -> Vec<f32> {
+    let side = if second { 1.0 } else { -1.0 }
+    let var = variation(note)
+    let mute = note[3]<80.0
+    let r = step*std.f64.pow(2.0,(side*3.5+(var.to_f64()-2.0)*1.2)/1200.0)
+    let n = ((raw.len()-1).to_f64()/r).min(76800.0).ceil().to_u64()
+    let x = Vec.filled(n,0.0f64)
+    for i in 0..n {
+        let t = i.to_f64()/RATE
+        let pos = r*RATE*(t+0.00013*(1.0-(-t/0.024).exp()))
+        x[i] = interpolate(raw,pos.min((raw.len()-1).to_f64()),1,0)
+    }
+    let seed = note[1]*358.0+var.to_f64()*5.0+side
+    let rng = Noise.seed([seed.max(0.0).to_u32()])
+    let f = butter(960.0,false)
+    let rel = if mute { 0.007 } else { 0.012 }
+    let count = std.num.min(n,((dur+7.0*rel)*RATE).to_u64())
+    let y = Vec.filled(count,0.0f32)
+    let end = frames(dur)
+    let width = std.num.min(count,80u64)
+    for i in 0..count {
+        let t = i.to_f64()/RATE
+        let a = x[i]-0.29*x[(i+n-(9+var*4)%n)%n]+rng.normal()*0.09*(-t*108.0).exp()
+        if mute { a = (0.66*f.step(a)+0.34*a)*(-t*16.0).exp() }
+        let z = a.to_f32()
+        if i>=end { z = (z.to_f64()*(-(i-end).to_f64()/(RATE*rel)).exp()).to_f32() }
+        if i+width>=count && width>1 { z = (z.to_f64()*(1.0-(i+width-count).to_f64()/(width-1).to_f64())).to_f32() }
+        y[i] = z*(if mute { 0.44f32 } else { 0.89f32 })*(note[3]/91.0).pow(1.36).to_f32()
+    }
+    y
+}
+
+fn lead(raw: [f32], step: f64, note: [f64], dur: f64, bend: f64) -> Vec<f32> {
+    let var = variation(note).to_f64()
+    let n = frames(dur+0.255)
+    let x = Vec.filled(n,0.0f64)
+    let angle = Vec.filled(n,0.0f64)
+    let phase = 0.0f64
+    let freq = 2.0*std.f64.PI*(440.0*std.f64.pow(2.0,(note[1]-69.0)/12.0))
+    for i in 0..n {
+        let t = i.to_f64()/RATE
+        let vib = (if note[3]>94.0 { 0.204 } else { 0.155 })*(2.0*std.f64.PI*(5.25+0.13*var)*t).sin()*((t-0.12)/0.25).clamp(0.0,1.0)
+        let cents = bend*(-t/0.023).exp()+0.135*(-t/0.064).exp()+vib
+        phase += std.f64.pow(2.0,cents/12.0)
+        x[i] = interpolate(raw,step*phase,1,0)
+        angle[i] = freq*phase/RATE
+    }
+    let shift = phase_of(x,angle,4800)
+    for i in 0..n {
+        x[i] += 0.65*(angle[i]+shift).cos()*(i.to_f64()/RATE/0.02).min(1.0)
+        x[i] = (x[i]*1.39+0.13).tanh()-0.12927
+    }
+    let band = x.clone()
+    band64(mut band,620,2200)
+    color64(mut x,180.0,true)
+    let f = Filter { b:0.010602780617773533,a1:-0.5861101150512695,a2:0.0,high:false }
+    let p = 0.0f64
+    let q = 0.0f64
+    for i in 0..n {
+        let a = f.step((1.19*(x[i]+0.47*band[i])).tanh())
+        x[i] = a+p
+        p = a+1.4023765325546265*x[i]+q
+        q = -0.607315719127655*x[i]
+    }
+    boost64(mut x,1480.0,0.34)
+    let gain = 0.084/bass_level(x).max(0.0001)
+    let y = Vec.filled(n,0.0f32)
+    for i in 0..n {
+        let t = i.to_f64()/RATE
+        let z = x[i]*gain*(t/0.0035).min(1.0)*(-(t-dur).max(0.0)/0.039).exp()
+        if i+150>=n { z *= 1.0-(i+150-n).to_f64()/149.0 }
+        y[i] = z.to_f32()*(note[3]/90.0).pow(1.15).to_f32()*std.f64.pow(2.0,-(note[1]-72.0).max(0.0)/58.0).to_f32()
+    }
+    y
+}
+
+fn electric_note(mut y: [f32], keys: KeyBanks, part: Part, k: u64, dur: f64, bend: f64) {
+    let note = part.notes[k]
+    let bank = key_bank(part.instrument)
+    let second = part.instrument=="rhythm-guitar" && part.take==2
+    if keys.maps.get_view(bank) is .Some(rows) {
+        let s = rows.samples[nearest_wire(rows,note[1],second)]
+        let step = std.f64.pow(2.0,(note[1]-s.midi-s.tune/100.0)/12.0)
+        if keys.recordings.get_view("$bank/${s.file}") is .Some(raw) {
+            if part.instrument=="lead-guitar" || part.instrument=="rhythm-guitar" {
+                let di = direct(raw)
+                let x = if part.instrument=="lead-guitar" { lead(di,step,note,dur,bend) } else { rhythm(di,step,note,dur,second) }
+                for i in 0..std.num.min(y.len()/2,x.len()) { y[2*i] += x[i]; y[2*i+1] = y[2*i] }
+            } else { wire(mut y,raw,step,note,dur,part.instrument) }
+        }
+    }
+}
+
+fn repeats(mut y: [f32], x: [f32], times: [f64], l: [f32], r: [f32]) {
+    for k in 0..times.len() {
+        let start = frames(times[k])
+        for i in start..y.len()/2 {
+            y[2*i] += x[i-start]*l[k]
+            y[2*i+1] += x[i-start]*r[k]
+        }
+    }
+}
+
+fn electric_effect(mut y: [f32], part: Part, q: f64) {
+    if part.instrument=="lead-guitar" {
+        let x = channel(y,0)
+        tone(mut x,380.0,true)
+        tone(mut x,4900.0,false)
+        repeats(mut y,x,[0.048,0.071,0.75*q,1.5*q,2.25*q],[0.14,0.02,0.18,0.055,0.07],[0.02,0.13,0.08,0.12,0.035])
+    } else if part.instrument=="muted-guitar" { echo(mut y,q*0.5/0.75,[0.137]) }
+    else if part.instrument=="rhythm-guitar" && part.cabinet=="" { drive(mut y,part.pan<0.0) }
+}
+
+fn boost_band(mut y: [f64], lo: u64, hi: u64, amt: f64, lo2: u64, hi2: u64, amt2: f64) {
+    let a = y.to_vec()
+    let b = y.to_vec()
+    band64(mut a,lo,hi)
+    band64(mut b,lo2,hi2)
+    for i in 0..y.len() { y[i] += amt*a[i]+amt2*b[i] }
+}
+
+fn drive(mut y: [f32], left: bool) {
+    let x = channel(y,0)
+    tone(mut x,if left { 145.0 } else { 162.0 },true)
+    let high = x.clone()
+    tone(mut x,7600.0,false)
+    tone(mut high,1650.0,true)
+    // NumPy promotes the following stages when subtracting the scalar bias.
+    let a = Vec.filled(x.len(),0.0f64)
+    for i in 0..x.len() { a[i] = saturation((x[i]+1.05*high[i])*2.4+0.12).to_f64()-saturation64(0.12) }
+    let band = a.clone()
+    band64(mut band,740,2800)
+    color64(mut a,90.0,true)
+    let f = if left { Filter { b:0.0059258583933115005,a1:-0.9991511702537537,a2:0.27229034900665283,high:false } }
+        else { Filter { b:0.008863004855811596,a1:-0.8946841359138489,a2:0.22582298517227173,high:false } }
+    let g = if left { Filter { b:1.0,a1:-1.2697973251342773,a2:0.6169233918190002,high:false } }
+        else { Filter { b:1.0,a1:-1.157045602798462,a2:0.5852892398834229,high:false } }
+    for i in 0..a.len() { a[i] = g.step(f.step(saturation64((a[i]+0.75*band[i])*3.18))) }
+    boost_band(mut a,147,233,0.54,1950,3960,0.68)
+    let low = butter(111.0,true)
+    let top = butter(1450.0,true)
+    for z in mut a { z = low.step(z)+1.06*top.step(z) }
+    let mid = a.clone()
+    band64(mut mid,2750,3550)
+    for i in 0..a.len() { a[i] += 0.19*mid[i] }
+    boost_band(mut a,870,1400,0.65,118,172,0.44)
+    for i in 0..a.len() {
+        let out = if i>=93 { a[i]+0.12*a[i-93] } else { a[i] }
+        y[2*i] = (out*0.055).to_f32()
+        y[2*i+1] = y[2*i]
+    }
+}
+
+fn bass_level(x: [f64]) -> f64 {
+    let count = std.num.min(x.len(),6000u64)
+    (sum_squares(x[..count])/count.to_f64()).sqrt()
+}

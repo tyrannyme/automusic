@@ -1,0 +1,40 @@
+#!/bin/bash
+# tools/windows-libs HOST OUT: the three decoder DLLs for Windows. Clang here makes
+# the objects that need GNU syntax, Visual Studio on HOST (an ssh name) the rest.
+# OUT must be new. Works in a folder of its own on HOST and removes it.
+set -euo pipefail
+host=${1:?Name the Windows PC} out=$(realpath -m "${2:?Name a new folder}")
+cd "$(dirname "$0")/.."
+mkdir "$out"
+work=$(mktemp -d build/windows.XXXXXXXX)
+remote="automusic-builds/automusic-${work##*.}"
+trap 'rm -rf -- "$work"' EXIT
+tools/decoder >"$work/log" 2>&1
+tools/network windows >>"$work/log" 2>&1
+tools/windows-decoder "$work"
+cp -R build/xz-5.8.2 "$work/"
+cat >"$work/run.cmd" <<'CMD'
+@echo off
+call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+rem Without this, messages name the folder that each file was built in.
+set "CL=/d1trimfile:%CD%\"
+cmake -G Ninja -S xz-5.8.2 -B xz -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DXZ_NLS=OFF || exit /b 2
+cmake --build xz --target liblzma --parallel 4 || exit /b 2
+copy xz\liblzma.dll lzma.dll || exit /b 2
+cmake -G Ninja -S decoder\ports\cmake -B mpg -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_LIBOUT123=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 || exit /b 3
+cmake --build mpg --target libmpg123 --parallel 4 || exit /b 3
+copy mpg\src\libmpg123\mpg123.dll . || exit /b 3
+cmake -G Ninja -S vorbis -B ogg -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 || exit /b 4
+cmake --build ogg --target recordings --parallel 4 || exit /b 4
+copy ogg\recordings.dll . || exit /b 4
+for %%f in (vcruntime140.dll vcruntime140_1.dll msvcp140.dll) do copy "%VCToolsRedistDir%x64\Microsoft.VC143.CRT\%%f" . || exit /b 5
+CMD
+sed -i 's/$/\r/' "$work/run.cmd"
+tar czf "$work.tar.gz" -C "$work" run.cmd decoder vorbis xz-5.8.2
+trap 'timeout 30 ssh "$host" "powershell -NoProfile -Command \"Remove-Item -LiteralPath '"'$remote'"' -Recurse -Force\""; rm -rf -- "$work" "$work.tar.gz"' EXIT
+timeout 20 ssh "$host" "powershell -NoProfile -Command \"New-Item -Type Directory '$remote' | Out-Null\""
+timeout 60 scp -q "$work.tar.gz" "$host:$remote/run.tar.gz"
+timeout 300 ssh "$host" "powershell -NoProfile -Command \"Set-Location '$remote'; tar xf run.tar.gz; cmd /c 'run.cmd > out.log 2>&1'; \$c = \$LASTEXITCODE; if (\$c) { Get-Content out.log -Tail 30 }; exit \$c\""
+for file in lzma mpg123 recordings vcruntime140 vcruntime140_1 msvcp140; do timeout 30 scp -q "$host:$remote/$file.dll" "$out/"; done
+if LC_ALL=C grep -aliE 'c:.users|/home/' "$out"/*.dll; then echo "These name a folder of the computer that built them." >&2; exit 1; fi
+ls -l "$out"

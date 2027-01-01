@@ -1,0 +1,162 @@
+namespace studio
+
+fn variation(note: [f64]) -> u64 {
+    ((note[0]*751.0).round_ties_even().to_u64()+note[1].to_u64()+note[3].to_u64())%4
+}
+
+fn drum_key(n: u64) -> u64 {
+    match n { 43 => 41, 47 => 45, 48 => 45, 50 => 45, 52 => 57, _ => n }
+}
+
+fn drum_sample(rows: KeySet, n: u64, layer: f64) -> u64 {
+    let key = drum_key(n).to_f64()
+    let best = 999.0f64
+    let pick = 0u64
+    for i in 0..rows.samples.len() {
+        let s = rows.samples[i]
+        let cost = (s.midi-key).abs()+(s.vel-layer).abs()
+        if cost<best { best = cost; pick = i }
+    }
+    pick
+}
+
+fn drum(raw: Recording, n: u64, variant: u64, v: f64) -> Vec<f32> {
+    let key = drum_key(n)
+    let speed: f64 = match n { 43 => 1.1,47 => 1.07,48 => 1.16,50 => 1.25,38 => 1.035,41 => 0.96,52 => 0.84,_ => 1.0 }
+    let x = shifted(raw,speed*(0.993+0.004*variant.to_f64()))
+    let pan = 0.0f64
+    let span = 5040u64
+    let gain = 0.0f64
+    let limit = 0.14f64
+    let decay = 0.0f64
+    if key==36 {
+        color64(mut x,37.0,true)
+        boost64(mut x,2100.0,0.42)
+        span = 4080; gain = 0.68; limit = 0.38; decay = 3.7
+    } else if key==38 || key==40 || key==37 {
+        color64(mut x,104.0,true)
+        span = 3744; gain = 0.56; limit = 0.315; decay = 2.1
+    } else if key==41 || key==45 {
+        span = 4320; gain = 0.61; limit = 0.27; decay = 2.5
+        pan = match n { 41 => 0.42,45 => 0.1,48 => -0.29,50 => -0.42,_ => 0.0 }
+    } else {
+        pan = match n { 49 => -0.51,57 => 0.48,55 => 0.17,51 => 0.32,53 => 0.28,42 => -0.27,46 => -0.26,_ => 0.0 }
+        gain = match key { 42 => 0.032,44 => 0.033,46 => 0.033,49 => 0.042,53 => 0.042,55 => 0.037,57 => 0.043,59 => 0.035,_ => 0.031 }
+        color64(mut x,920.0,true)
+    }
+    let g = gain/amplitude(x,span).max(0.0001)
+    for i in 0..x.len() {
+        let a = x[i]*g
+        x[i] = if decay==0.0 { limit*(a/limit).tanh() }
+            else { limit*a.tanh()*(-i.to_f64()/RATE*decay).exp() }
+    }
+    if key==36 || key==38 || key==40 || key==41 || key==45 {
+        boost64(mut x,3100.0,0.52)
+        let low = x.clone()
+        band64(mut low,100,197)
+        for i in 0..x.len() { x[i] += 0.31*low[i] }
+    } else if key==49 || key==51 || key==57 || key==46 || key==55 || key==42 {
+        boost64(mut x,7100.0,0.42)
+        pan *= 1.36
+        boost64(mut x,7800.0,0.56)
+    }
+    let out = Vec.filled(x.len()*2,0.0f32)
+    let strength = (v/96.0).pow(1.37).to_f32()
+    for i in 0..x.len() {
+        out[i*2] = x[i].to_f32()*(1.0-pan).to_f32()*strength
+        out[i*2+1] = x[i].to_f32()*(1.0+pan).to_f32()*strength
+    }
+    out
+}
+
+fn disco_hit(note: [f64]) -> (u64,u64) {
+    let k = 36u64
+    for n in [37u64,38,39,42,44,45,46,48,49,54,81,82] {
+        if (n.to_f64()-note[1]).abs()<(k.to_f64()-note[1]).abs() { k = n }
+    }
+    let v = if k==36 || k>=81 { 0u64 } else { ((note[0]*473.0).round_ties_even().to_u64()+note[3].to_u64())%4 }
+    (k,v)
+}
+
+fn noise_band(white: [f64], lo: f64, hi: f64) -> Vec<f64> {
+    let y = white.to_vec()
+    for c in 0u64..2 {
+        let a = butter(lo,true)
+        let b = butter(hi,false)
+        for i in 0..y.len()/2 { y[i*2+c] = b.step(a.step(y[i*2+c])) }
+    }
+    let g = 1.0/amplitude(y,12000).max(0.0001)
+    for x in mut y { x *= g }
+    y
+}
+
+fn disco(keys: KeyBanks, note: [f64]) -> Vec<f32> {
+    let (k,var) = disco_hit(note)
+    let n: u64 = match k { 49 => 108000,81 => 93120,82 => 72480,_ => 32640 }
+    let rng = Noise.seed([(1869+37*(k-36)+var).to_u32()])
+    let white = Vec.filled(n*2,0.0f64)
+    for x in mut white { x = rng.normal() }
+    let cymbal = k==42 || k==44 || k==46
+    let lo = if k==36 { 1400.0 } else if k==38 { 1200.0 } else if k==39 { 870.0 } else if k>=81 { 760.0 } else if k==54 { 6600.0 } else { 5900.0 }
+    let hi = if k==36 { 7700.0 } else if k==38 { 10500.0 } else if k==39 { 2500.0 } else if k>=81 { 5700.0 } else if k==54 { 15300.0 } else { 15200.0 }
+    let noise = noise_band(white,lo,hi)
+    let top = if k==39 { noise_band(white,2200.0,10600.0) } else if k>=81 { noise_band(white,5400.0,14300.0) } else { Vec.new<f64>() }
+    let live = Vec.filled(n*2,0.0f64)
+    let amp: f64 = match k { 42 => 0.058,46 => 0.072,44 => 0.046,49 => 0.055,45 => 0.176,_ => 0.17 }
+    let decay: f64 = match k { 42 => 41.0,46 => 9.4,44 => 26.0,49 => 1.3,45 => 9.0,_ => 11.0 }
+    if k<54 && k!=39 {
+        let v: f64 = match k { 36 => 91.0,37 => 75.0,38 => 94.0,_ => 83.0 }
+        let speed: f64 = match k { 36 => 1.09,37 => 1.25,38 => 1.01,42 => 1.1,46 => 1.05,44 => 1.15,45 => 1.04,_ => 1.03 }
+        if k==38 { speed += 0.009*var.to_f64() }
+        if k>38 { speed += 0.014*var.to_f64() }
+        let hit = [var.to_f64()*0.47,k.to_f64(),0.25,v]
+        if keys.maps.get_view("jazz-kit") is .Some(rows) {
+            let file = rows.samples[pick_key(rows,"jazz-kit",hit)].file
+            if keys.recordings.get_view("jazz-kit/$file") is .Some(raw) {
+                let a = jazz_kit(raw,k,v)
+                for i in 0..live.len() { live[i] = interpolate(a,(i/2).to_f64()/RATE*RATE*speed,2,i%2) }
+            }
+        }
+        let gain = 1.0/amplitude(live,5280).max(0.0001)
+        for x in mut live { x *= gain }
+        if cymbal {
+            for c in 0u64..2 {
+                let f = butter(3700.0,true)
+                for i in 0..n { live[i*2+c] = f.step(live[i*2+c])+0.38*noise[i*2+c] }
+            }
+        }
+    }
+    let y = Vec.filled(n*2,0.0f32)
+    let strength = (note[3]/95.0).pow(1.31).to_f32()
+    let last = (n-1).to_f64()/RATE
+    let volume = if k==36 { 1.0 } else if k==38 || k==39 || k==45 || k==48 || k==37 { 1.46 } else if cymbal || k==54 { 2.04 } else { 1.13 }
+    for j in 0..y.len() {
+        let t = (j/2).to_f64()/RATE
+        let a = live[j]
+        let z = noise[j]
+        let x = 0.0f64
+        if k==36 {
+            let phase = 2.0*std.f64.PI*(49.0*t+1.62*(1.0-(-t/0.026).exp())+0.85*(1.0-(-t/0.0035).exp()))
+            x = phase.sin()*(-t*7.55).exp()+0.29*a*(-t*16.0).exp()+0.14*z*(-t*370.0).exp()
+            x = 0.33*(1.48*x).tanh()
+        } else if k==38 {
+            x = a*(-t*11.0).exp()+1.08*(2.0*std.f64.PI*(176.0*t+0.52*(1.0-(-t*79.0).exp()))).sin()*(-t*22.0).exp()
+            x += 0.57*z*(-t*15.0).exp()
+            x = 0.209*(0.84*x).tanh()
+        } else if k==39 {
+            let env = (-t*265.0).exp()
+            if t>=0.009 { env += (-(t-0.009)*233.0).exp() }
+            if t>=0.019 { env += (-(t-0.019)*203.0).exp() }
+            if t>=0.028 { env += (-(t-0.028)*19.0).exp() }
+            x = 0.147*((0.69*z+0.48*top[j])*env).tanh()
+        } else if k>=81 {
+            let u = if k==81 { t/last } else { 1.0-t/last }
+            x = 0.049*(z*0.48+top[j]*u*0.32)*u.pow(2.5)
+        } else if k==54 { x = 0.042*(z*(-(0.025-t).abs()*74.0).exp()).tanh() }
+        else if k==37 { x = 0.11*(0.67*a*(-t*13.0).exp()).tanh() }
+        else { x = amp*(a*0.76*(-t*decay).exp()).tanh() }
+        x *= (t/0.00065).min(1.0)*((last-t)/0.026).min(1.0)
+        y[j] = (x*volume).to_f32()*strength
+    }
+    y
+}

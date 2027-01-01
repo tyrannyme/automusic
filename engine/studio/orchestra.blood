@@ -1,0 +1,183 @@
+namespace studio
+
+pub shareable extern service Mpeg {
+    fn vorbis(data: [u8], mut pcm: [f32], mut meta: [u64]) -> i32 = "am_vorbis"
+    fn decode(data: [u8], mut pcm: [f32], mut meta: [u64]) -> i32 = "am_mp3"
+}
+
+@derive(std.Json)
+struct OrchestralSample {
+    file: str
+    midi: f64 = 0.0
+    vel: f64 = 0.6
+    tune: f64 = 0.0
+    offset: f64 = 0.0
+    gain: f64 = 1.0
+    loopStart: f64 = 0.0
+    loopEnd: f64 = 0.0
+}
+@derive(std.Json)
+struct Section {
+    gain: f64 = 1.0
+    release: f64 = 0.3
+    sustain: bool
+    pitched: bool
+    samples: Vec<OrchestralSample>
+}
+struct Spline { rate: f64, points: Vec<f64> }
+struct Orchestra {
+    sections: Map<str,Section> = Map.new<str,Section>()
+    sources: Map<str,Spline> = Map.new<str,Spline>()
+}
+
+fn orchestra_name(inst: str, key: f64) -> str {
+    if inst!="orchestra-kit" { return inst.clone() }
+    if key<38.0 { "bass-drum" } else if key==38.0 || key==40.0 { "snare" } else { "cymbal" }
+}
+
+fn orchestral_choice(section: Section, pitch: f64, velocity: f64) -> u64 {
+    let index = 0u64
+    let best = 999.0
+    for i in 0..section.samples.len() {
+        let s = section.samples[i]
+        let offset = if s.midi==0.0 { 0.0 } else { (s.midi-pitch).abs() }
+        let cost = offset+2.7*(velocity/127.0-s.vel).abs()
+        if cost<best { best = cost; index = i }
+    }
+    index
+}
+
+// Cubic B-spline prefilter and interpolation from SciPy 1.18.1
+// ndimage/ni_splines.c (SCIPY-LICENSE.txt). Mirror the spline support
+// at the endpoints and return zero for coordinates outside the recording.
+fn prefilter(mut a: [f64]) {
+    let z = -0.26794919243112270647f64
+    let gain = (1.0-z)*(1.0-1.0/z)
+    let last = a.len()-1
+    for i in 0..a.len() { a[i] *= gain }
+    let edge = z.pow(last.to_f64())
+    let weight = z
+    a[0] += edge*a[last]
+    for i in 1..last {
+        a[0] += weight*(a[i]+edge*a[last-i])
+        weight *= z
+        if weight==0.0 { break }
+    }
+    a[0] /= 1.0-edge*edge
+    for i in 1..a.len() { a[i] += z*a[i-1] }
+    a[last] = (z*a[last-1]+a[last])*z/(z*z-1.0)
+    for j in 1..a.len() {
+        let i = last-j
+        a[i] = z*(a[i+1]-a[i])
+    }
+}
+
+fn cubic(a: [f64], x: f64) -> f32 {
+    if x<0.0 || x>(a.len()-1).to_f64() { return 0.0 }
+    let i = x.to_u64()
+    let t = x-i.to_f64()
+    let u = 1.0-t
+    let w0 = u*u*u/6.0
+    let w1 = (t*t*(t-2.0)*3.0+4.0)/6.0
+    let w2 = (u*u*(u-2.0)*3.0+4.0)/6.0
+    let w3 = 1.0-w0-w1-w2
+    let left = if i==0 { 1u64 } else { i-1 }
+    let right = if i+1<a.len() { i+1 } else { i-1 }
+    let far = if i+2<a.len() { i+2 } else { 2*a.len()-4-i }
+    (w0*a[left]+w1*a[i]+w2*a[right]+w3*a[far]).to_f32()
+}
+
+fn orchestral_source(data: [u8], path: str) -> Spline needs { Mpeg, auto.formats.Reader } fails { Problem } {
+    let sound = compressed(data,path)?
+    let coeff = Vec.filled(sound.pcm.len()/2,0.0f64)
+    for i in 0..coeff.len() { coeff[i] = ((sound.pcm[2*i]+sound.pcm[2*i+1])*0.5).to_f64() }
+    prefilter(mut coeff)
+    Spline { rate:sound.rate.to_f64(), points:move coeff }
+}
+
+fn orchestra(p: Piece, packs: [Pack]) -> Orchestra needs { std.sys.Fs, std.sys.Env,std.sys.Process, Mpeg, auto.formats.Reader } fails { Problem } {
+    let sections = try { std.json.decode<Map<str,Section>>(std.sys.Fs.read_text("${data_path()?}/maps/orchestra.json")?)? }
+        catch { _ => fail Problem { message:"Cannot load the orchestral map. Restore the data folder beside Automusic." } }
+    let sources = Map.new<str,Spline>()
+    let archives: Vec<zip.Archive> = []
+    let bank = pack("orchestra",packs)?
+    for part in p.parts {
+        if part.mute { continue }
+        for note in part.notes {
+            if note.len()<4 { fail Problem { message:"Expected a four-column note." } }
+            let name = orchestra_name(part.instrument,note[1])
+            if sections.get_view(name) is .Some(section) {
+                let i = orchestral_choice(section,note[1],note[3])
+                let file = section.samples[i].file
+                if !sources.contains(file) {
+                    let data = member(bank,file,mut archives)?
+                    sources.insert(file.clone(),orchestral_source(data,file)?)
+                }
+            }
+        }
+    }
+    Orchestra { sections:move sections,sources:move sources }
+}
+
+fn rms(x: [f32], span: u64) -> f32 {
+    let size = std.num.min(x.len(),span)
+    let squares = Vec.filled(size,0.0f32)
+    for i in 0..size { squares[i] = x[i]*x[i] }
+    (pairwise(squares)/size.to_f32()).sqrt()
+}
+
+fn orchestral(o: Orchestra, inst: str, note: [f64], seconds: f64) -> Vec<f32> {
+    let name = orchestra_name(inst,note[1])
+    if o.sections.get_view(name) is .Some(section) {
+        let s = section.samples[orchestral_choice(section,note[1],note[3])]
+        if o.sources.get_view(s.file) is .Some(sound) {
+            return orchestra_note(section,s,sound,note,seconds)
+        }
+    }
+    []
+}
+
+fn orchestra_note(section: Section, s: OrchestralSample, sound: Spline, note: [f64], seconds: f64) -> Vec<f32> {
+    let key = if s.midi==0.0 { note[1] } else { s.midi }
+    let step = std.f64.pow(2.0,(note[1]-key-s.tune/100.0)/12.0)
+    let duration = sound.points.len().to_f64()/sound.rate
+    let dur = seconds.max(0.04)
+    let release = section.release.max(0.1)
+    if !section.sustain {
+        dur = dur.max(0.3)
+        if !section.pitched { dur = dur.max(duration/step) }
+    }
+    let span = (dur+release*1.65).min(60.0)
+    if s.loopEnd==0.0 { span = span.min(((duration-s.offset)/step).max(0.01)) }
+    let n = frames(span)
+    let x = Vec.filled(n,0.0f32)
+    let looped = s.loopEnd>s.loopStart && s.offset+(n-1).to_f64()/RATE*step>s.loopEnd
+    for i in 0..n {
+        let pos = s.offset+i.to_f64()/RATE*step
+        if looped && pos>=s.loopEnd { pos = s.loopStart+(pos-s.loopStart).rem_euclid(s.loopEnd-s.loopStart) }
+        x[i] = cubic(sound.points,pos*sound.rate)
+    }
+    let level = db(if section.sustain { -25.2 } else { -24.2 })*std.f64.pow(note[3]/67.0,1.48)*section.gain*s.gain
+    let ref = rms(x,21120)
+    let gain = if ref>0.016 { level.to_f32()/ref } else { (level/0.016).to_f32() }
+    let y = Vec.filled(n*2,0.0f32)
+    let width = std.num.min(n,912u64)
+    for i in 0..n {
+        let t = i.to_f64()/RATE
+        let v = x[i]*gain
+        if section.sustain {
+            let a = dur*0.22
+            let b = dur*0.6
+            let contour = if t<a { 0.83+(1.0-0.83)/a*t }
+                else if t<b { 1.0+(1.04-1.0)/(b-a)*(t-a) }
+                else if t<dur { 1.04+(0.79-1.04)/(dur-b)*(t-b) }
+                else { 0.79 }
+            v = (v.to_f64()*contour).to_f32()
+        }
+        v = (v.to_f64()*((t/0.003).min(1.0)*(-4.3*(t-dur).max(0.0)/release).exp())).to_f32()
+        if i>=n-width { v = (v.to_f64()*(1.0-(i+width-n).to_f64()*(1.0/(width-1).to_f64()))).to_f32() }
+        y[i*2] = v
+        y[i*2+1] = v
+    }
+    y
+}
