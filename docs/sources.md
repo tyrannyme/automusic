@@ -36,10 +36,14 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | Instrument | Recording | Maker | Licence |
 | --- | --- | --- | --- |
 | 272-merry-orks | 272 Merry Orks | Karoryfer Samples | CC0-1.0 |
+| a4-grit | Elektron Analog Four · Grit Pad | Richard Taylor (Modular Samples) | CC0-1.0 |
 | aliexpress-erhu | AliExpress Erhu | Karoryfer Samples | CC0-1.0 |
 | amber-tines | Amber Tines |  | CC0-1.0 |
+| bear-sax | Bear Sax | Karoryfer Samples | CC0-1.0 |
+| bigcat-cello | Karoryfer x bigcat cello | Karoryfer Samples and bigcat instruments | CC0-1.0 |
 | black-lodge-metal | Black Lodge Metal | Black Lodge Games, LLC | CC0-1.0 |
 | body-percussion | Body Percussion | D. Smolken | CC0-1.0 |
+| caveman-cosmonaut | Caveman Cosmonaut | Karoryfer Samples | CC0-1.0 |
 | cherry-presses | Cherry Keystrokes | unicaegames | CC0-1.0 |
 | clipabay-kit | Clipabay Drum Kit | Clipabay (Black Ribbon Studios) | CC0-1.0 |
 | cloud-glass | Cloud Glass |  | CC0-1.0 |
@@ -49,6 +53,7 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | dagu | Chinese Dagu | sazanami12 | CC0-1.0 |
 | daybreak | Daybreak |  | CC0-1.0 |
 | drumbrute | DrumBrute Impact | BREADMACHINE | CC0-1.0 |
+| emilyguitar | Emilyguitar | Karoryfer Samples | CC0-1.0 |
 | freepats-accordion | Button Accordion HN | Jeff Stauffer, michael02022 & FreePats | CC0-1.0 |
 | freepats-bagpipe | Bagpipe | Gilles Sadowski & FreePats | CC0-1.0 |
 | freepats-bass-lead | Synth Bass & Lead | 快乐爱的小精灵 & FreePats | CC0-1.0 |
@@ -64,7 +69,9 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | freepats-fifths | Synth Fifths | 快乐爱的小精灵 & FreePats | CC0-1.0 |
 | freepats-fm-piano-1 | FM Synthesized Piano #1 | FreePats | CC0-1.0 |
 | freepats-fm-piano-2 | FM Synthesized Piano #2 | FreePats | CC0-1.0 |
+| freepats-fsbs-clean | FSBS Electric Guitar Clean #1 | FreePats | CC0-1.0 |
 | freepats-fsbs-direct | FSBS Electric Guitar Direct | FreePats | CC0-1.0 |
+| freepats-fsbs-dist-2 | FSBS Electric Guitar Distorted #2 | FreePats | CC0-1.0 |
 | freepats-fsbs-jazz | FSBS Electric Guitar Clean #2 (Jazz) | FreePats | CC0-1.0 |
 | freepats-goblins | Synth Goblins | 快乐爱的小精灵 & FreePats | CC0-1.0 |
 | freepats-hang | Hang tuned in D minor | Mar, Gonzalo & Roberto (FreePats) | CC0-1.0 |
@@ -102,6 +109,7 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | gogodze-phu-vol-i | Gogodze Phu Vol I | Karoryfer Samples | CC0-1.0 |
 | jrhodes-gm | Rhodes Mark I · Stage 73 | Jeff Learman | CC0-1.0 |
 | jsteel | Trinidad · Tenor Steel Pan | Jeff Learman | CC0-1.0 |
+| libre-sample-pack | The Libre Sample Pack · One-Shots | TeaBoi, Lifeline, Klassic, DJ_PIXEL, unikub and Pixus | CC0-1.0 |
 | mustel | Mustel Celesta | Neil Bickford, Patrick Gardner, Grant Huang and Samuel Neubuerger | CC0-1.0 |
 | panflute | Bamboo Pan Flute | SamsterBirdies | CC0-1.0 |
 | producer-mouth | Producer Space · Mouth Percussion | Producer Space / Creative Nevada Limited | CC0-1.0 |
@@ -116,5 +124,7 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | string-cyborgs | String Cyborgs | Karoryfer Samples | CC0-1.0 |
 | the-shop | The Shop · Fridge Drone | LEGIT Audio | CC0-1.0 |
 | voice-oohs | Voice Oohs · Three Takes | Simone Piervergili | CC0-1.0 |
+| war-tuba | War Tuba | Karoryfer Samples | CC0-1.0 |
 | window-rain | Rain on a Window | alxl | CC0-1.0 |
 | xsxb | XSXB · Voice and Guzheng | sparklecatta-lang and Pufermufin | CC0-1.0 |
+| zamenhof-error | Zamenhof Stickmusterstuch Error | Ludwik Zamenhof and Karoryfer Samples | CC0-1.0 |
