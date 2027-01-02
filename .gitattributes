@@ -4,3 +4,10 @@
 *.icns binary
 *.ico binary
 *.webp binary
+*.mp4 binary
+*.m4a binary
+*.jpg binary
+*.woff2 binary
+*.bin binary
+# The site is served as it lies here, byte for byte.
+site/public/** -text

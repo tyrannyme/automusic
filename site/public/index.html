@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Automusic | A free music maker for you and your AI agent</title>
+    <meta
+      name="description"
+      content="Write music with your AI agent in the app or at the command line. Click a note, ask for a change and hear both versions. You get 113 instruments."
+    />
+    <meta name="theme-color" content="#131316" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="canonical" href="https://automusic.tyranny.me/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Automusic" />
+    <meta property="og:url" content="https://automusic.tyranny.me/" />
+    <meta property="og:title" content="Automusic | A free music maker for you and your AI agent" />
+    <meta
+      property="og:description"
+      content="Write music with your AI agent in the app or at the command line. Click a note, ask for a change and hear both versions. You get 113 instruments."
+    />
+    <meta property="og:image" content="https://automusic.tyranny.me/art/v1/share.jpg" />
+    <meta
+      property="og:image:alt"
+      content="A panel full of coloured strands of light stands in a dark room and lights the floor. In front of it, the name Automusic in solid letters."
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@tyrannyme" />
+    <meta name="twitter:title" content="Automusic | A free music maker for you and your AI agent" />
+    <meta name="twitter:description" content="Write music with your AI agent in the app or at the command line. Click a note, ask for a change and hear both versions. You get 113 instruments." />
+    <meta name="twitter:image" content="https://automusic.tyranny.me/art/v1/share.jpg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Automusic",
+        "description": "Write music with your AI agent in the app or at the command line. Click a note, ask for a change and hear both versions. You get 113 instruments.",
+        "url": "https://automusic.tyranny.me/",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Windows, Linux, macOS",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": 0,
+          "priceCurrency": "USD"
+        },
+        "license": "https://opensource.org/license/mit",
+        "author": {
+          "@type": "Organization",
+          "name": "Tyranny",
+          "url": "https://tyranny.me/"
+        },
+        "image": "https://automusic.tyranny.me/art/v1/share.jpg",
+        "sameAs": "https://github.com/tyrannyme/automusic",
+        "publisher": {
+          "@type": "Organization",
+          "name": "Tyranny",
+          "url": "https://tyranny.me/"
+        },
+        "downloadUrl": "https://github.com/tyrannyme/automusic/releases/latest"
+      }
+    </script>
+    <link
+      rel="preload"
+      href="/fonts/instrument-sans-latin-standard-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="modulepreload" href="/hold.js" />
+    <link rel="modulepreload" href="/steps.js" />
+    <link rel="modulepreload" href="/room.js" />
+    <link rel="modulepreload" href="/stage.js" />
+    <link rel="modulepreload" href="/shapes.js" />
+    <link rel="modulepreload" href="/volume.js" />
+    <script type="module" src="/page.js"></script>
+  </head>
+  <body>
+    <main>
+      <section class="hero">
+        <canvas class="room" aria-hidden="true"></canvas>
+        <div class="still">
+          <picture>
+            <source
+              media="(max-width:760px),(max-width:1023px) and (orientation:portrait)"
+              srcset="/art/v1/front-tall.webp"
+            />
+            <img
+              src="/art/v1/front-wide.webp"
+              fetchpriority="high"
+              alt="A panel stands in a dark room and shows a song as strands of coloured light. Its light falls on the floor."
+            />
+          </picture>
+        </div>
+        <header class="top">
+          <img src="/automusic.svg" width="48" height="48" alt="" />
+          <div>
+            <a href="#get">CLI and MCP</a
+            ><a href="https://github.com/tyrannyme/automusic#readme">Docs</a
+            ><a href="https://github.com/tyrannyme/automusic">Source</a>
+          </div>
+        </header>
+        <div
+          class="hold"
+          tabindex="0"
+          role="group"
+          aria-label="First Atmosphere, a song in lights. Arrow keys turn it. Enter turns it over."
+        >
+          <div class="film"></div>
+          <div class="play">
+            <button class="run" type="button" aria-label="Play"></button
+            ><input type="range" min="0" max="719" value="135" aria-label="Time in the song" />
+            <div class="volume">
+              <button class="sound told" type="button" aria-pressed="false"></button
+              ><input class="level" type="range" min="0" max="100" step="5" value="100" aria-label="Volume" hidden />
+            </div>
+          </div>
+        </div>
+        <div class="words">
+          <h1>Automusic<i></i></h1>
+          <div class="say">
+            <p>Make music with your AI agent.</p>
+            <div class="get">
+              <a class="download" href="https://github.com/tyrannyme/automusic/releases/latest"
+                ><svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  aria-hidden="true"
+                >
+                  <path d="M12 2v13m-6-6 6 6 6-6M4 16v5h16v-5" /></svg
+                >Download</a
+              >
+              <small>Free for Windows, <br />Linux and Mac</small>
+            </div>
+          </div>
+        </div>
+        <button class="corner" type="button">
+          <span>Hear the parts</span><img src="/art/v1/plate-rest.webp" alt="" /><img
+            src="/art/v1/plate-folded.webp"
+            alt=""
+            hidden
+          />
+        </button>
+        <p class="vh" aria-live="polite"></p>
+      </section>
+      <div class="below">
+        <canvas class="room" aria-hidden="true"></canvas>
+        <section class="ask">
+          <div>
+            <h2>Click a note and say what to change</h2>
+            <blockquote>Softer here, so the harp comes through.</blockquote>
+            <p class="then">
+              The agent softened just that one violin note. You can hear it both ways before you decide.
+            </p>
+            <details>
+              <summary>What the agent ran</summary>
+              <pre>
+automusic wait first-atmosphere.ts request
+automusic answer first-atmosphere.ts 1 request/draft.ts comparison \
+  "Softened the violin. The harp leads there now."</pre>
+              <p class="then small">In between, the agent lowered the note’s strength from 78 to 54.</p>
+            </details>
+          </div>
+          <figure>
+            <div class="still">
+              <picture>
+                <source
+                  media="(max-width:760px),(max-width:1023px) and (orientation:portrait)"
+                  srcset="/art/v1/below-tall.webp"
+                />
+                <img
+                  src="/art/v1/below-wide.webp"
+                  loading="lazy"
+                  alt="Automusic’s window. A violin note is marked in yellow, and the agent’s answer offers Before, After and Keep."
+                />
+              </picture>
+              <div class="film" hidden><div class="slab"></div></div>
+            </div>
+          </figure>
+        </section>
+        <section class="film-out">
+          <picture>
+            <source media="(max-width:760px)" srcset="/art/v1/crown-small.webp" />
+            <img
+              src="/art/v1/crown.webp"
+              width="1920"
+              height="1080"
+              loading="lazy"
+              alt="Crown of Lead at 2:40. Hundreds of violet, blue and orange strands meet in a bright column of notes."
+            />
+          </picture>
+          <div>
+            <h2>Make a film of any song</h2>
+            <p>Crown of Lead at 2:40. MP4 with sound, 1080p or 4K, 60 frames a second.</p>
+          </div>
+        </section>
+        <section class="lesson" id="lesson" aria-labelledby="lesson-name">
+          <div class="name">
+            <button class="run" type="button" aria-label="Play The Singing Lesson"></button>
+            <div>
+              <h2 id="lesson-name">The Singing Lesson</h2>
+              <p>You already know the words.</p>
+            </div>
+            <div class="volume">
+              <button class="sound" type="button" aria-pressed="true"></button
+              ><input class="level" type="range" min="0" max="100" step="5" value="100" aria-label="Volume" />
+            </div>
+            <time>0:00 / 0:30</time>
+            <a href="https://github.com/tyrannyme/automusic/blob/main/songs/the-singing-lesson.ts"
+              >Read the score</a
+            >
+          </div>
+          <canvas aria-hidden="true"></canvas>
+          <input type="range" min="0" max="303" value="0" aria-label="Time in The Singing Lesson" />
+          <ul>
+            <li><b>Sung “ah”</b> Karoryfer Samples</li>
+            <li><b>Ork growls</b> Karoryfer Samples</li>
+            <li><b>War tuba</b> Karoryfer Samples</li>
+            <li><b>Button accordion</b> Jeff Stauffer, michael02022 &amp; FreePats</li>
+            <li><b>Daybreak kit</b></li>
+            <li><b>Music box</b> Joseph Sardin</li>
+            <li><b>Xylophone</b> Versilian Studios &amp; FreePats</li>
+            <li><b>Soprano</b> SpectMorph project, Claudia, Mirko and Sven</li>
+          </ul>
+        </section>
+        <section class="how" id="get">
+          <h2>Get Automusic</h2>
+          <dl>
+            <div>
+              <dt>Download</dt>
+              <dd class="more">
+                <a
+                  data-os="windows"
+                  href="https://github.com/tyrannyme/automusic/releases/latest/download/Automusic-Setup.exe"
+                  >Windows</a
+                ><a
+                  data-os="linux"
+                  href="https://github.com/tyrannyme/automusic/releases/latest/download/Automusic-x86_64.AppImage"
+                  >Linux</a
+                ><a
+                  data-os="mac"
+                  href="https://github.com/tyrannyme/automusic/releases/latest/download/Automusic-arm64.dmg"
+                  >Mac with Apple silicon</a
+                >
+              </dd>
+            </div>
+            <div>
+              <dt>First time you open it</dt>
+              <dd>
+                <span
+                  >On Windows, click <b>More info</b>, then <b>Run anyway</b>. On Mac, drag it to Applications and open it. Click <b>Done</b>, then go to System Settings → Privacy &amp; Security → <b>Open Anyway</b>.</span
+                >
+              </dd>
+            </div>
+            <div>
+              <dt>Your agent’s MCP setup</dt>
+              <dd>
+                <pre>{"mcpServers":{"automusic":{"command":"automusic","args":["mcp"]}}}</pre>
+                <button type="button">Copy</button>
+              </dd>
+            </div>
+            <div>
+              <dt>At the command line</dt>
+              <dd>
+                <pre>automusic guide writing</pre>
+                <button type="button">Copy</button>
+              </dd>
+            </div>
+            <div>
+              <dt>Five songs included</dt>
+              <dd>
+                <span
+                  >First Atmosphere, Crown of Lead, Kitchen Floor, Powder Room and Last One on the Shelf. Use them for anything. <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></span
+                >
+              </dd>
+            </div>
+            <div>
+              <dt>113 instruments</dt>
+              <dd>
+                <span
+                  >When you write for an instrument, Automusic shows the download size and asks first. It keeps the recordings for next time.</span
+                >
+              </dd>
+            </div>
+            <div>
+              <dt>Your AI agent</dt>
+              <dd>
+                <span
+                  >Bring your own. It writes the song. You listen, ask for changes or make them yourself.</span
+                >
+              </dd>
+            </div>
+            <div>
+              <dt>On GitHub</dt>
+              <dd class="more">
+                <a href="https://github.com/tyrannyme/automusic">Source</a><a href="https://github.com/tyrannyme/automusic#readme">Docs</a>
+              </dd>
+            </div>
+          </dl>
+        </section>
+        <nav aria-label="The other tools">
+          <a href="https://automedia.tyranny.me/"
+            ><img src="/automedia.svg" width="26" height="26" alt="" />Automedia</a
+          >
+          <a href="https://autoasset.tyranny.me/"
+            ><img src="/autoasset.svg" width="26" height="26" alt="" />Autoasset</a
+          >
+          <a href="https://automodel.tyranny.me/"
+            ><img src="/automodel.svg" width="26" height="26" alt="" />Automodel</a
+          >
+          <a href="/" aria-current="page"
+            ><img src="/automusic.svg" width="26" height="26" alt="" />Automusic</a
+          >
+        </nav>
+      </div>
+    </main>
+  </body>
+</html>
