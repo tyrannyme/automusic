@@ -40,6 +40,7 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | aliexpress-erhu | AliExpress Erhu | Karoryfer Samples | CC0-1.0 |
 | amber-tines | Amber Tines |  | CC0-1.0 |
 | bear-sax | Bear Sax | Karoryfer Samples | CC0-1.0 |
+| big-little-bass | Big Little Bass | Karoryfer Samples | CC0-1.0 |
 | bigcat-cello | Karoryfer x bigcat cello | Karoryfer Samples and bigcat instruments | CC0-1.0 |
 | black-lodge-metal | Black Lodge Metal | Black Lodge Games, LLC | CC0-1.0 |
 | body-percussion | Body Percussion | D. Smolken | CC0-1.0 |
@@ -54,6 +55,9 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | daybreak | Daybreak |  | CC0-1.0 |
 | drumbrute | DrumBrute Impact | BREADMACHINE | CC0-1.0 |
 | emilyguitar | Emilyguitar | Karoryfer Samples | CC0-1.0 |
+| ergo-eub | Ergo EUB | Karoryfer Samples | CC0-1.0 |
+| fashionbass | Fashionbass | Karoryfer Samples | CC0-1.0 |
+| frankensnare | Frankensnare | Karoryfer Samples | CC0-1.0 |
 | freepats-accordion | Button Accordion HN | Jeff Stauffer, michael02022 & FreePats | CC0-1.0 |
 | freepats-bagpipe | Bagpipe | Gilles Sadowski & FreePats | CC0-1.0 |
 | freepats-bass-lead | Synth Bass & Lead | 快乐爱的小精灵 & FreePats | CC0-1.0 |
@@ -71,6 +75,7 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | freepats-fm-piano-2 | FM Synthesized Piano #2 | FreePats | CC0-1.0 |
 | freepats-fsbs-clean | FSBS Electric Guitar Clean #1 | FreePats | CC0-1.0 |
 | freepats-fsbs-direct | FSBS Electric Guitar Direct | FreePats | CC0-1.0 |
+| freepats-fsbs-dist-1 | FSBS Electric Guitar Distorted #1 | FreePats | CC0-1.0 |
 | freepats-fsbs-dist-2 | FSBS Electric Guitar Distorted #2 | FreePats | CC0-1.0 |
 | freepats-fsbs-jazz | FSBS Electric Guitar Clean #2 (Jazz) | FreePats | CC0-1.0 |
 | freepats-goblins | Synth Goblins | 快乐爱的小精灵 & FreePats | CC0-1.0 |
@@ -107,9 +112,13 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | freepats-xylophone | Xylophone | Versilian Studios & FreePats | CC0-1.0 |
 | ganjo | Ganjo | itsclipping | CC0-1.0 |
 | gogodze-phu-vol-i | Gogodze Phu Vol I | Karoryfer Samples | CC0-1.0 |
+| growlybass | Growlybass | Karoryfer Samples | CC0-1.0 |
+| horse-pulse | Horse Pulse | Karoryfer Samples | CC0-1.0 |
 | jrhodes-gm | Rhodes Mark I · Stage 73 | Jeff Learman | CC0-1.0 |
 | jsteel | Trinidad · Tenor Steel Pan | Jeff Learman | CC0-1.0 |
+| legato-vocal | Hadzi-Fia · A vowel | Karoryfer Samples | CC0-1.0 |
 | libre-sample-pack | The Libre Sample Pack · One-Shots | TeaBoi, Lifeline, Klassic, DJ_PIXEL, unikub and Pixus | CC0-1.0 |
+| meatbass | Meatbass | Karoryfer Samples | CC0-1.0 |
 | mustel | Mustel Celesta | Neil Bickford, Patrick Gardner, Grant Huang and Samuel Neubuerger | CC0-1.0 |
 | panflute | Bamboo Pan Flute | SamsterBirdies | CC0-1.0 |
 | producer-mouth | Producer Space · Mouth Percussion | Producer Space / Creative Nevada Limited | CC0-1.0 |
@@ -118,13 +127,16 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | sh2 | Roland SH-2 · Four colors | Richard Taylor (Modular Samples) | CC0-1.0 |
 | sitar-and-strings | Sitar & Chamber Strings | Dr. Narayan Bhagawan Raikar and Sam Gossner (Versilian Studios) | CC0-1.0 |
 | slow-tide | Slow Tide |  | CC0-1.0 |
+| smolken-double-bass | D. Smolken's first double bass library | D. Smolken | CC0-1.0 |
 | spectmorph-voices | SpectMorph · Three Voices | SpectMorph project · Claudia, Mirko and Sven | CC0-1.0 |
 | squidpipes | Squidpipes | Karoryfer Samples | CC0-1.0 |
 | storm-arwen | Storm Arwen | Tsorthan Grove | CC0-1.0 |
 | string-cyborgs | String Cyborgs | Karoryfer Samples | CC0-1.0 |
+| swagbass | Swagbass | Karoryfer Samples | CC0-1.0 |
 | the-shop | The Shop · Fridge Drone | LEGIT Audio | CC0-1.0 |
 | voice-oohs | Voice Oohs · Three Takes | Simone Piervergili | CC0-1.0 |
 | war-tuba | War Tuba | Karoryfer Samples | CC0-1.0 |
+| weresax | Weresax | Karoryfer Samples | CC0-1.0 |
 | window-rain | Rain on a Window | alxl | CC0-1.0 |
 | xsxb | XSXB · Voice and Guzheng | sparklecatta-lang and Pufermufin | CC0-1.0 |
 | zamenhof-error | Zamenhof Stickmusterstuch Error | Ludwik Zamenhof and Karoryfer Samples | CC0-1.0 |
