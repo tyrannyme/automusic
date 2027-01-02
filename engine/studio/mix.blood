@@ -145,7 +145,7 @@ fn finish_mix(p: Piece, lib: Library, o: Options, w: Window, move dry: Vec<f32>,
     -> Mix needs { Fourier,std.tasks.Tasks } fails { Problem } {
     let top = 0.0f32
     for x in dry { top = top.max(x.abs()) }
-    if top<1.0e-6 || !top.is_finite() { fail Problem { message:"Nothing sounds here. Check the notes, time range and mutes." } }
+    if top<1.0e-6 || !top.is_finite() { fail Problem { message:"Nothing sounds here. Check the notes, time range, mutes and instruments." } }
     if p.room!=0.0 {
         let wet = room(p,lib,dry)?
         for i in 0..dry.len() { dry[i] += wet[i] }

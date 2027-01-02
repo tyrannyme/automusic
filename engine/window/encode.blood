@@ -37,16 +37,17 @@ fn encode_video(path:str,dest:str,large:bool,folder:str,source:str,jobs:std.sync
     let lights = std.perf.now_ns()
     if auto.stage.Card.open(0)<1 { fail studio.Problem { message:"Cannot open the graphics device." } }
     if folder!="" && !studio.claim_video(folder) { fail cancelled.clone() }
-    let movie = try { auto.film.open(auto.film.Options { ffmpeg,output:output.clone(),w,h,frames,exclusive:true },sound)? }
+    let movie = try { auto.film.open(auto.film.Options { ffmpeg,output:output.clone(),w,h,frames,exclusive:true,any_order:true },sound)? }
         catch { auto.film.Error { message } => fail studio.Problem { message:message.clone() } }
     let opened = std.perf.now_ns()
     let drawn = 0u64
     let last = 0u32
     let error = try {
-        for i in 0..frames.to_u64() {
+        // A card with two encoders makes both halves of the film side by side.
+        while movie.next()? is .Some(i) {
             if i%8==0 && stopping(folder) { fail cancelled.clone() }
             let before = std.perf.now_ns()
-            scene.film_frame(i,w,h,from)?
+            scene.film_frame(i.to_u64(),w,h,from)?
             drawn += std.perf.now_ns()-before
             movie.push()?
             let percent = (movie.sent.to_u64()*100/frames.to_u64()).to_u32()
@@ -64,7 +65,7 @@ fn encode_video(path:str,dest:str,large:bool,folder:str,source:str,jobs:std.sync
     }
     if error!="" { auto.film.cancel(move movie); fail studio.Problem { message:move error } }
     let encoded = std.perf.now_ns()
-    let codec = movie.encoder.clone()
+    let codec = movie.encoder.clone(); let halves = movie.halves
     let read = movie.read_ns
     let write = movie.write_ns
     try { let _ = auto.film.finish(move movie)? }
@@ -74,6 +75,7 @@ fn encode_video(path:str,dest:str,large:bool,folder:str,source:str,jobs:std.sync
     report.begin_object()
     report.field_str("file",output)
     report.field_str("encoder",codec)
+    report.field_bool("halves",halves)
     report.field_bool("cached",shape is .Some(_))
     report.field_u64("frames",frames.to_u64())
     report.field_u64("mix_ms",(mixed-start)/1000000)

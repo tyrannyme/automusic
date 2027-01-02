@@ -143,7 +143,7 @@ fn Player.tools_hear(mut t:Player,mut k:auto.look.Look,d:auto.look.Do) -> bool {
             SNAP => { t.edit.step = STEPS[n]; return true }
             RENAME => { t.ask_form(mut k,RENAME,n); return true }
             ADD_PART => {
-                t.p.parts.push(studio.Part { instrument:t.sounds[n].clone() })
+                t.p.parts.push(studio.Part { instrument:t.sounds.rows[n].name.clone() })
                 t.edit.request = ADD_PART; return true
             }
             REMOVE_PART => { t.take_out(n); return true }
@@ -213,24 +213,25 @@ fn Player.nudge(mut t:Player,k:auto.look.Look,id:u32) {
 fn Player.sound_rows(t:Player,k:auto.look.Look,which:u32,id:u32,first_group:u32,now:str) -> Vec<auto.look.Item> {
     let items:Vec<auto.look.Item> = []
     let size = 12u64; let top = which<first_group
-    let words = k.menu_words()
-    if top { items.push(auto.look.finds("Find an instrument")) }
+    let words = k.menu_words(); let rows = t.sounds.rows
+    // The built-in ones come first. The extra ones are for the search.
+    let own = 0u64
+    for s in rows { if !s.extra { own += 1 } }
+    if top { items.push(auto.look.finds(if rows.len()>own { "Find an instrument, or one of ${rows.len()-own} extra ones" } else { "Find an instrument" })) }
     if top && words.trim()!="" {
-        for i in 0..t.sounds.len() {
-            if auto.look.says(pretty(t.sounds[i]),words) { items.push(auto.look.Item { id,n:.Some(i),name:pretty(t.sounds[i]),on:t.sounds[i]==now }) }
-        }
+        for i in t.sounds.find(words) { items.push(auto.look.Item { id,n:.Some(i),name:rows[i].title.clone(),on:rows[i].name==now }) }
         return items
     }
-    if top && t.sounds.len()>size {
-        for j in 0..(t.sounds.len()+size-1)/size {
-            let start = pretty(t.sounds[j*size]); let end = pretty(t.sounds[std.num.min((j+1)*size,t.sounds.len())-1])
+    if top && own>size {
+        for j in 0..(own+size-1)/size {
+            let start = rows[j*size].title; let end = rows[std.num.min((j+1)*size,own)-1].title
             items.push(auto.look.Item { sub:first_group+j.to_u32(),name:"$start – $end" })
         }
         return items
     }
     let first = if top { 0u64 } else { (which-first_group).to_u64()*size }
-    for i in first..std.num.min(first+size,t.sounds.len()) {
-        items.push(auto.look.Item { id,n:.Some(i),name:pretty(t.sounds[i]),on:t.sounds[i]==now })
+    for i in first..std.num.min(first+size,own) {
+        items.push(auto.look.Item { id,n:.Some(i),name:rows[i].title.clone(),on:rows[i].name==now })
     }
     items
 }

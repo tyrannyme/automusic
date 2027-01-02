@@ -3,7 +3,7 @@ namespace window
 // The mix and the ribbon envelopes belong to the same immutable performance.
 // A picture starts on every 800th stereo frame, regardless of export speed.
 fn film_scene(mix:studio.Timeline,shape:Option<Shape> = .None) -> Player needs { studio.Fourier } {
-    let scene = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:strands(mix.score),p:mix.score.clone(),light:[],peaks:[],time:auto.time.Time { long:mix.audio.len().to_f64()/96000.0 },sounds:[] }
+    let scene = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:strands(mix.score),p:mix.score.clone(),light:[],peaks:[],time:auto.time.Time { long:mix.audio.len().to_f64()/96000.0 },sounds:studio.Finder { rows:[] } }
     if shape is .Some(saved) { scene.use_shape(saved); return move scene }
     scene.levels = levels(mix)
     scene.analyse(studio.analysis_signal(mix.audio))

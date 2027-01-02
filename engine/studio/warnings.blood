@@ -31,7 +31,7 @@ fn note_order(part: Part) -> Vec<u64> {
 }
 
 fn require_instrument(c: Catalog, name: str) -> u64 fails { Problem } {
-    instrument_index(c,name) ?? fail unknown_sound(c,name)
+    instrument_index(c,name) ?? fail Problem { message:"Unknown instrument '$name'. Run list $name." }
 }
 
 fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
@@ -48,6 +48,7 @@ fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
         let title = if part.name=="" { name } else { part.name }
         let who = "Part ${j+1} ($title)"
         let order = note_order(part)
+        if inst.caution!="" { w.push("$who uses $name. ${inst.caution}") }
         let ends = [0.0f64;128]
         if inst.monophonic {
             for k in 1..order.len() {
@@ -68,6 +69,8 @@ fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
                     if !inst.hits.contains("$key") { w.push("$who at beat ${display(b)}: $name has no sound on $key.") }
                 } else if key<lo || key>hi {
                     w.push("$who at beat ${display(b)}: ${pitch_name(key)} is outside the $name, ${pitch_name(lo)} to ${pitch_name(hi)}.")
+                } else if inst.keys.len()>1 && (inst.keys.find_index { k => key>=k[0] && key<=k[1] }) is .None {
+                    w.push("$who at beat ${display(b)}: $name has no sound on ${pitch_name(key)}. See instruments $name.")
                 }
             }
             if ends[key]>b+0.002 { w.push("$who at beat ${display(b)}: ${pitch_name(key)} starts while it is still sounding.") }

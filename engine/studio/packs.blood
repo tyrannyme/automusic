@@ -5,12 +5,22 @@ pub struct Pack {
     name: str, about: str, file: str, size: u64, sha256: str, licence: str, credits: str
     url: str = ""
 }
+// The built-in instruments and the extra ones are in two places.
 const RECORDINGS: str = "https://github.com/tyrannyme/automusic-recordings/releases/download"
+const EXTRAS: str = "https://github.com/tyrannyme/instruments/releases/download"
 @derive(std.Json)
 struct Config { ids: Vec<str> }
 @derive(std.Json)
 struct Origin {
-    id: str, title: str, creator: str = "", license: str, family: Vec<str>, notes: str
+    id: str, title: str, creator: str = "", license: str, family: Vec<str>, notes: str, instruments: Vec<str> = []
+    // The pitches that sound, as first and last of each stretch.
+    keys: Vec<Vec<u64>> = []
+    // What to know before choosing it, such as the one instrument that plays of a collection.
+    caution: str = ""
+    // Automusic doesn't play it as its map means it.
+    wrong: bool = false
+    // One note of it takes hundreds of recordings at once, too many for an ordinary computer.
+    silent: bool = false
     @std.Json(rename:"localMaps")
     local: Map<str,str> = Map.new<str,str>()
 }
@@ -51,7 +61,7 @@ fn expand(mut c: Catalog, names: [str]) needs { std.sys.Fs,std.sys.Env,std.sys.P
     try {
         let cfg = std.json.decode<Config>(read_text("${data_path()?}/library.json")?)?
         for name in wanted {
-            if !listed(cfg.ids,name) { fail unknown_sound(c,name) }
+            if !listed(cfg.ids,name) { fail no_sound(finder(c)?,name) }
         }
         let rows = std.json.decode<Vec<Origin>>(library_page("catalog.json")?)?
         let release = std.json.decode<Release>(library_page("release.json")?)?
@@ -65,11 +75,11 @@ fn expand(mut c: Catalog, names: [str]) needs { std.sys.Fs,std.sys.Env,std.sys.P
                     let name = "library-$key-${i+1}"
                     c.packs.push(Pack { name:name.clone(),about:row.title.clone(),file:item.name.clone(),
                         size:item.bytes,sha256:item.sha256.clone(),licence:row.license.clone(),credits:if row.creator=="" { row.title.clone() } else { "${row.title}: ${row.creator}" },
-                        url:"$RECORDINGS/${release.tag}/${item.name}" })
+                        url:"$EXTRAS/${release.tag}/${item.name}" })
                     packs.push(move name)
                 }
                 c.instruments.push(Instrument { name:key.clone(),family:row.family[0].clone(),about:row.notes.clone(),
-                    bounds:[0,127],program:1,packs:move packs,hits:Map.new<str,str>(),options:[],drum:false,monophonic:false,takes:2 })
+                    bounds:if row.keys.is_empty() { [0,127] } else { [row.keys[0][0],row.keys[row.keys.len()-1][1]] },keys:row.keys.clone(),program:1,packs:move packs,hits:Map.new<str,str>(),options:[],drum:false,monophonic:false,takes:2,caution:row.caution.clone(),silent:row.silent })
                 c.origins.push(row.clone())
                 break
             }
@@ -94,6 +104,7 @@ fn needed(c: Catalog, p: Piece) -> Vec<Pack> fails { Problem } {
     for part in p.parts {
         if part.mute || (solo && !part.solo) { continue }
         let inst = c.instruments[require_instrument(c,part.instrument)?]
+        if inst.silent { continue }
         for name in inst.packs { names.push(name.clone()) }
         if part.cabinet!="" || (p.mix=="rock" && inst.name=="lead-guitar") { names.push("cabinets") }
     }
@@ -148,6 +159,8 @@ fn samples(mut c: Catalog, args: [str]) -> str needs { std.sys.Fs,std.sys.Env,st
         w.field_str("licence",pack.licence); w.field_str("credits",pack.credits)
         w.end_object()
     }
-    w.end_array(); w.end_object()
+    w.end_array()
+    if args.len()<2 { w.field_str("more","The extra instruments have recordings of their own. Find one with list WORD, then use its name here.") }
+    w.end_object()
     std.json.Writer.finish(move w)
 }

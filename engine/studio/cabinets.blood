@@ -31,7 +31,7 @@ fn convert64(x: [f64], up: u64, down: u64, limit: u64) -> Vec<f32> {
 fn load_cabinets(mut sounds: Map<str,Recording>, p: Piece, packs: [Pack])
     needs { std.sys.Fs, std.sys.Env, auto.formats.Reader } fails { Problem } {
     let bank = pack("cabinets",packs)?
-    let archives: Vec<zip.Archive> = []
+    let archives: Vec<Shelf> = []
     for part in p.parts {
         if part.mute { continue }
         let version = cabinet_version(part.cabinet)

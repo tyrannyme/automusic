@@ -117,6 +117,7 @@ fn Player.hall(t:Player,k:auto.look.Look,mut v:ui.View<auto.look.Do>) {
                         }
                     }
                     auto.look.touched(mut v,k,SONG_ROW+index.to_u32(),false)
+                    if k.reader { v.describe_label("${e.title}, ${if e.approved { "approved" } else { "to review" }}, ${auto.time.clock(e.seconds)}, ${e.parts} ${if e.parts==1 { "part" } else { "parts" }}") }
             }
         },true)
     }

@@ -3,13 +3,15 @@ namespace studio
 fn guide_page(args: [str]) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
     if args.len()>1 { fail Problem { message:"Choose one topic with guide list." } }
     let topic = if args.is_empty() { "" } else { args[0].clone() }
+    let own = catalog()?.instruments.len(); let extra = finder(catalog()?)?.rows.len()-own
     let start = "Save one TypeScript file. MCP takes the words after the command as args, with the source in one string.\n"
     start.push("automusic create bells.ts 'import { song } from \"automusic\"; const s = song(\"Bells\", { bpm: 120, bars: 2 }); const bells = s.part(\"Chimes\", \"bell-synth\"); bells.bar(1).note(\"C5\", 2, 68); bells.bar(2).note(\"D5\", 1, 72); export default s'\n")
     start.push("automusic show bells.ts --start 2 --end 4\n")
     start.push("automusic change bells.ts --at 2 --part 1\n")
     start.push("automusic check bells.ts\n")
     start.push("automusic render bells.ts --out take-1\n")
-    start.push("Change locates the note in your script. Edit that line, then render to a fresh folder. A full mix.wav adds 3 seconds of decay. See guide writing for a complete song and list for instruments.")
+    start.push("Change locates the note in your script. Edit that line, then render to a fresh folder. A full mix.wav adds 3 seconds of decay. See guide writing for a complete song.\n")
+    start.push("Besides the $own built-in instruments there are $extra more, whose recordings download when a song uses them. Run list WORD with any name, family or kind of sound to find one, then instruments NAME for its range.")
     let writing = if topic=="writing" { read_text("${bundled_data()?}/writing.md")? } else { "" }
     let types = ""
     if topic=="types" {
@@ -21,7 +23,7 @@ fn guide_page(args: [str]) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process
         auto.command.Topic { name:"writing",about:"TypeScript songs, phrases and local changes",body:move writing },
         auto.command.Topic { name:"types",about:"Save as automusic.d.ts for instrument and pitch completion",body:move types },
         auto.command.Topic { name:"timing",about:"Beats, seconds and tails",body:"Tempo rows are [beat, microseconds per quarter note]. At 120 BPM use [0,500000]. Note positions, --length and --move use beats. --at, --start, --end and rides use seconds. Full renders add 3 seconds. Use --end for a cut or --loop to fold the tail into one cycle." },
-        auto.command.Topic { name:"sounds",about:"Find instruments and recordings",body:"Run list bell, then instruments bell-synth. Use the exact name in a part. Run instruments for the full catalog or samples list for recording packs." },
+        auto.command.Topic { name:"sounds",about:"Find instruments and recordings",body:"Run list with a name, family or kind of sound, then instruments NAME for its range, and use that exact name in a part. The $own built-in instruments come first. The $extra extra ones say how large their download is and whether it is here already. A caution says what a collection leaves out, or that an instrument doesn't play right yet. It starts by itself at the first render. samples fetch NAME brings it ahead of time. Kits play one sound per key: instruments NAME lists the keys. Instruments differ in loudness, the extra ones most: render with --stems to compare the parts, then set gain." },
         auto.command.Topic { name:"commands",about:"All commands and flags",body:help("")? }
     ] }
     let page = auto.command.guide(book,topic)
@@ -50,53 +52,6 @@ fn create_score(mut c: Catalog, a: Args) -> str needs { std.sys.Fs,std.sys.Env,s
     w.field_f64("beats",p.length)
     show_warnings(mut w,alerts)
     w.field_str("next","check $file")
-    w.end_object()
-    std.json.Writer.finish(move w)
-}
-
-fn matching_names(c: Catalog, query: str) -> Vec<str> {
-    let names: Vec<str> = []
-    let word = std.text.ascii_lower_str(query)
-    for inst in c.instruments {
-        if word=="" || inst.name.contains(word) || std.text.ascii_lower_str(inst.family).contains(word) {
-            names.push(inst.name.clone())
-        }
-    }
-    names
-}
-
-fn unknown_sound(c: Catalog, name: str) -> Problem {
-    let names = matching_names(c,"")
-    let choices = matching_names(c,name)
-    if choices.is_empty() && name.ends_with("s") && name.len()>1 { choices = matching_names(c,name[..name.len()-1]) }
-    if choices.is_empty() {
-        if auto.command.nearest(name,names) is .Some(found) { choices.push(move found) }
-    }
-    let matches: Vec<str> = []
-    for i in 0..std.num.min(choices.len(),5u64) { matches.push(choices[i].clone()) }
-    let next = if choices.is_empty() { "Run list to browse instruments or samples list for packs." }
-        else { "Try instruments ${choices[0]}. Matches: ${std.text.join(matches,", ")}." }
-    Problem { message:"Unknown instrument or pack '$name'. $next" }
-}
-
-fn list_sounds(c: Catalog, a: Args) -> str fails { Problem } {
-    if a.files.len()>1 { fail Problem { message:"Use list [WORD] [--offset N] [--limit N]." } }
-    let word = if a.files.is_empty() { "" } else { a.files[0].clone() }
-    let names = matching_names(c,word)
-    if names.is_empty() { fail unknown_sound(c,word) }
-    let limit = argument(a.get("limit","10"))?
-    if limit==0 { fail Problem { message:"Use --limit 1 or more." } }
-    let start = std.num.min(names.len(),argument(a.get("offset","0"))?)
-    let end = start+std.num.min(names.len()-start,limit)
-    let w = std.json.Writer.new()
-    w.begin_object()
-    w.key("instruments"); w.begin_array()
-    for i in start..end { w.str(names[i]) }
-    w.end_array()
-    w.field_u64("omitted",names.len()-end)
-    let query = if word=="" { "" } else { " $word" }
-    if end<names.len() { w.field_str("next","list$query --offset $end --limit $limit") }
-    else if start<end { w.field_str("next","instruments ${names[start]}") }
     w.end_object()
     std.json.Writer.finish(move w)
 }

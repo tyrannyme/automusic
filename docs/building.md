@@ -34,7 +34,7 @@ Each file is pinned by its SHA-256 and kept, so later builds need no network.
 
 ```sh
 just walk     # every button, menu and way out, off screen
-just check    # editing, remarks, saving and a film. Needs NumPy, SciPy and FFmpeg
+just check    # the search, editing, remarks, saving and a film. Needs NumPy, SciPy and FFmpeg
 ```
 
 Both need a graphics card. They use pieces of their own in a temporary folder, and open no window and play no sound.

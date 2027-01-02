@@ -25,6 +25,7 @@ pub fn waiting(p: Piece,packs: [Pack]) -> Vec<str> needs { std.sys.Fs,std.sys.En
     for part in p.parts {
         let inst = c.instruments[require_instrument(c,part.instrument)?]
         let name = display_instrument(part.instrument)
+        for row in c.origins { if row.id==part.instrument { name = row.title.clone() } }
         for pack in packs { if listed(inst.packs,pack.name) && !listed(names,name) { names.push(name.clone()) } }
     }
     for pack in packs {
@@ -37,7 +38,7 @@ pub fn waiting(p: Piece,packs: [Pack]) -> Vec<str> needs { std.sys.Fs,std.sys.En
 // A download of several packs, one after the other. Ask for news with tick, ten
 // times a second or so. What has arrived stays on the disk, whatever happens.
 pub struct Supply {
-    packs: Vec<Pack>, at: u64 = 0, past: u64 = 0, bytes: u64 = 0, stopped: bool = false
+    packs: Vec<Pack>, at: u64 = 0, past: u64 = 0, bytes: u64 = 0, stopped: bool = false, missed: bool = false
     run: Option<auto.fetch.Download> = .None
 }
 pub enum Arrival { Busy, Done, Stopped, Failed { why: str } }
@@ -46,6 +47,8 @@ pub fn supply(packs: [Pack]) -> Supply {
     for pack in packs { bytes += pack.size }
     Supply { packs:packs.to_vec(),bytes }
 }
+/// The last try ended because a recording isn't online.
+pub fn Supply.unheard(s: Supply) -> bool { s.missed }
 pub fn Supply.stop(mut s: Supply) needs { auto.fetch.Web } {
     s.stopped = true
     if s.run is .Some(d) { d.stop() }
@@ -60,7 +63,10 @@ pub fn Supply.tick(mut s: Supply) -> Arrival needs { std.sys.Fs,std.sys.Env,auto
         match d.poll() {
             .Busy => { s.run = .Some(d); return .Busy }
             .Stopped => { s.run = .None; return .Stopped }
-            .Failed { problem } => { s.run = .None; return .Failed { why:if problem is .Status { code:404 } { NOT_YET.clone() } else { problem.text() } } }
+            .Failed { problem } => {
+                s.run = .None; s.missed = problem is .Status { code:404 }
+                return .Failed { why:if s.missed { NOT_YET.clone() } else { problem.text() } }
+            }
             .Done => ()
         }
         s.run = .None; s.past += s.packs[s.at].size; s.at += 1

@@ -21,7 +21,7 @@ fn compressed(data: [u8], path: str) -> Recording needs { Mpeg, auto.formats.Rea
     Recording { pcm:move pcm,rate:meta[0],mono:meta[1]==1 }
 }
 
-fn pack(name: str, packs: [Pack]) -> Bank needs { std.sys.Env } fails { Problem } {
+fn pack(name: str, packs: [Pack]) -> Bank needs { std.sys.Fs,std.sys.Env } fails { Problem } {
     for row in packs {
         if row.name==name { return Bank { name:name.clone(),packs:["${sample_home()}/samples/${row.file}"],regions:[] } }
     }

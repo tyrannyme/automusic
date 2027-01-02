@@ -41,7 +41,7 @@ fn neural_model(p: Piece, packs: [Pack]) -> Net needs { std.sys.Fs, std.sys.Env,
     for part in p.parts {
         if part.mute || !part.instrument.starts_with("neural-") { continue }
         let bank = pack("neural-players",packs)?
-        let archives: Vec<zip.Archive> = []
+        let archives: Vec<Shelf> = []
         let shapes = member(bank,"shapes.json",mut archives)?
         let expected: [u8;32] = [172,115,128,216,231,235,235,43,16,207,23,105,209,210,18,195,64,189,255,137,183,214,68,24,246,39,61,70,76,197,149,246]
         if std.crypto.sha256(shapes)!=expected { fail Problem { message:"Unsupported neural model. Fetch neural-players-1." } }

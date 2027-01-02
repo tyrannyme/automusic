@@ -12,8 +12,8 @@ cd "$out/stage"
 mkdir resources macos
 mv linux/data linux/songs resources/
 rm -r linux resources/data/script licenses/ffmpeg licenses/script
-name=auto-ffmpeg-film-mac-arm64-8.1.2-r1
-echo "afe40a03fcea3eef8d86ccc4fc7cc321fd52b1feab08b3837fb664287898f995  $3/$name.tar.gz" | sha256sum -c --quiet -
+name=auto-ffmpeg-film-mac-arm64-8.1.2-r2
+echo "c0e73d035b3dc675afecc97bf9f9095a41e2d857322a0efdfa640ee29e5d7278  $3/$name.tar.gz" | sha256sum -c --quiet -
 tar xf "$3/$name.tar.gz" --strip-components=1 -C macos
 mv macos/notices licenses/ffmpeg
 if [[ -n $runner ]]; then

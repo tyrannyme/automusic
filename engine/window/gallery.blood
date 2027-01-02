@@ -51,7 +51,7 @@ fn fullest(p:studio.Piece) -> f64 {
 }
 fn thumbnail(p: studio.Piece,w: f32,h: f32) -> Vec<f32> {
     let t = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:strands(p),p:p.clone(),light:[],peaks:[],
-        time:auto.time.Time { now:studio.seconds(p,fullest(p)) },sounds:[],zoom:12.0/p.length.min(12.0) }
+        time:auto.time.Time { now:studio.seconds(p,fullest(p)) },sounds:studio.Finder { rows:[] },zoom:12.0/p.length.min(12.0) }
     let data = t.vertices(w,h)
     data[3] = -2.0
     move data

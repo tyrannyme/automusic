@@ -1,6 +1,6 @@
 # Where the recordings come from
 
-Automusic plays recordings by many people, and downloads each pack from [automusic-recordings](https://github.com/tyrannyme/automusic-recordings/releases) the first time a song needs it. Every pack holds its licence.
+Automusic plays recordings by many people, and downloads each pack the first time a song needs it. The main instruments come from [automusic-recordings](https://github.com/tyrannyme/automusic-recordings/releases), the others from [instruments](https://github.com/tyrannyme/instruments). Every pack holds its licence.
 
 `pad-synth`, `lead-synth`, `bell-synth`, `tide-glass` and `lung-flute` are computed and use no recordings.
 
@@ -43,6 +43,7 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | big-little-bass | Big Little Bass | Karoryfer Samples | CC0-1.0 |
 | big-rusty-drums | Big Rusty Drums | Karoryfer Samples | CC0-1.0 |
 | bigcat-cello | Karoryfer x bigcat cello | Karoryfer Samples and bigcat instruments | CC0-1.0 |
+| black-and-blue-basses | Black And Blue Basses | Karoryfer Samples | CC0-1.0 |
 | black-and-green-guitars | Black And Green Guitars | Karoryfer Samples | CC0-1.0 |
 | black-lodge-metal | Black Lodge Metal | Black Lodge Games, LLC | CC0-1.0 |
 | body-percussion | Body Percussion | D. Smolken | CC0-1.0 |
@@ -133,12 +134,14 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | sardin-music-box | Sardin Music Box | Joseph Sardin | CC0-1.0 |
 | scarypiano | Scarypiano | Karoryfer Samples | CC0-1.0 |
 | sh2 | Roland SH-2 · Four colors | Richard Taylor (Modular Samples) | CC0-1.0 |
+| shinyguitar | Shinyguitar | Karoryfer Samples | CC0-1.0 |
 | sitar-and-strings | Sitar & Chamber Strings | Dr. Narayan Bhagawan Raikar and Sam Gossner (Versilian Studios) | CC0-1.0 |
 | slow-tide | Slow Tide |  | CC0-1.0 |
 | smolken-double-bass | D. Smolken's first double bass library | D. Smolken | CC0-1.0 |
 | sneakybass | Sneakybass | Karoryfer Samples | CC0-1.0 |
 | spectmorph-voices | SpectMorph · Three Voices | SpectMorph project · Claudia, Mirko and Sven | CC0-1.0 |
 | squidpipes | Squidpipes | Karoryfer Samples | CC0-1.0 |
+| stargate-originals | Stargate Originals | Fugue State Audio (Kevin B.), microlag and the Stargate DAW team | CC0-1.0 |
 | storm-arwen | Storm Arwen | Tsorthan Grove | CC0-1.0 |
 | string-cyborgs | String Cyborgs | Karoryfer Samples | CC0-1.0 |
 | swagbass | Swagbass | Karoryfer Samples | CC0-1.0 |
@@ -149,3 +152,73 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | window-rain | Rain on a Window | alxl | CC0-1.0 |
 | xsxb | XSXB · Voice and Guzheng | sparklecatta-lang and Pufermufin | CC0-1.0 |
 | zamenhof-error | Zamenhof Stickmusterstuch Error | Ludwik Zamenhof and Karoryfer Samples | CC0-1.0 |
+
+## Not right yet
+
+38 of the extra instruments don't play the way their maps mean it, and of some
+collections only one instrument plays. `list` and `instruments` say so too, and
+so does every piece that uses one.
+
+8 more can't be played yet, because one piece would keep an ordinary computer
+busy for many minutes, or because some of their recordings can't be read. Their
+parts stay silent, and the rest of the piece plays.
+
+| Catalog ID | What to know |
+| --- | --- |
+| vsco-2-ce | Plays only the short bassoon notes of this collection. Automusic doesn't play this one right yet. |
+| meta-piano | Automusic doesn't play this one right yet. |
+| meta-nylon-guitar | Automusic doesn't play this one right yet. |
+| freepats-world-percussion | Automusic doesn't play this one right yet. |
+| freepats-synth-percussion | Automusic doesn't play this one right yet. |
+| osiris-piano | Automusic can't play this one yet, so it stays silent. |
+| big-little-bass | Plays only its plain plucked notes, not the soft ones. Automusic doesn't play this one right yet. |
+| black-and-blue-basses | Plays only one bass of this collection, the warm one plucked with the fingers. |
+| big-rusty-drums | Automusic can't play this one yet, so it stays silent. |
+| unruly-drums | Automusic can't play this one yet, so it stays silent. |
+| swirly-drums | Automusic can't play this one yet, so it stays silent. |
+| frankensnare | Automusic can't play this one yet, so it stays silent. |
+| sneakybass | Automusic doesn't play this one right yet. |
+| black-and-green-guitars | Plays only the green guitar of this collection, not the black one. Automusic doesn't play this one right yet. |
+| horse-pulse | Automusic doesn't play this one right yet. |
+| virtuosity-drums | Plays only the basic kit of this collection, not its separate microphones. Automusic doesn't play this one right yet. |
+| the-hat-with-the-phat | Automusic can't play this one yet, so it stays silent. |
+| caveman-cosmonaut | Automusic can't play this one yet, so it stays silent. |
+| squidpipes | Plays only the bagpipe of this collection, not the synths made from it. Automusic doesn't play this one right yet. |
+| gogodze-phu-vol-ii | Plays only the hi-hat of this kit. Automusic doesn't play this one right yet. |
+| gogodze-phu-vol-i | Plays only the Bobobo drums of this collection, not the cajon. Automusic doesn't play this one right yet. |
+| bear-sax | Plays only the solo sax of this collection, not the duo or the effects made from it. Automusic doesn't play this one right yet. |
+| war-tuba | Plays only the clicking valves of this tuba, not its notes. Automusic doesn't play this one right yet. |
+| meatbass | Plays only its bowed notes, not the plucked ones. Automusic doesn't play this one right yet. |
+| bigcat-cello | Plays only its bowed notes, not the plucked ones. Automusic doesn't play this one right yet. |
+| string-cyborgs | Plays only the Blackheart synth of this collection, not Ironface or Zinc. Automusic doesn't play this one right yet. |
+| weresax | Plays only the plain sax of this collection, not the synths made from it. Automusic doesn't play this one right yet. |
+| scarypiano | Automusic doesn't play this one right yet. |
+| shinyguitar | Plays only the sound of its pickup, not the microphone in front of it. |
+| pastabass | Plays only the twangy combination of this collection, not its four ways of playing by themselves. Automusic doesn't play this one right yet. |
+| growlybass | Plays only the "angry" sound of this collection. Automusic doesn't play this one right yet. |
+| swagbass | Plays only its plain sound, not the clean or shiny ones. |
+| fashionbass | Plays only its plain sound, not the cleaned-up, shifted or doubled ones. Automusic doesn't play this one right yet. |
+| emilyguitar | Plays only its single guitar, not the wide or doubled ones. Automusic doesn't play this one right yet. |
+| ergo-eub | Plays only its bowed notes, not the plucked ones. |
+| cowsynth | Plays only the "asthmatic organ" of this collection. Automusic doesn't play this one right yet. |
+| zamenhof-error | Plays only the first of its two sets of noises. |
+| 272-merry-orks | Plays only the "dialogue" growls of this collection, not the vocals or predrops. Automusic doesn't play this one right yet. |
+| smolken-double-bass | Plays only its bowed notes, not the plucked ones. |
+| freepats-hang | Automusic doesn't play this one right yet. |
+| freepats-tubular-bells | Automusic doesn't play this one right yet. |
+| freepats-fsbs-clean | Automusic doesn't play this one right yet. |
+| freepats-fsbs-jazz | Automusic doesn't play this one right yet. |
+| freepats-fsbs-direct | Automusic doesn't play this one right yet. |
+| freepats-fsbs-dist-1 | Automusic doesn't play this one right yet. |
+| freepats-fsbs-dist-2 | Automusic doesn't play this one right yet. |
+| freepats-recorder | Automusic doesn't play this one right yet. |
+| vcsl | Plays only the Baroque alto recorder of this collection. Automusic doesn't play this one right yet. |
+| legato-vocal | Plays only the plain notes of this collection, without its slides from note to note. |
+| producer-voices | Plays only the House phrases in A flat minor at 124 BPM, not the other phrases and shouts. |
+| xsxb | Plays only the guzheng of this collection, not the voice. |
+| sitar-and-strings | Plays only the trembling strings of this collection, not the plucked ones or the sitar. |
+| aliexpress-erhu | Automusic doesn't play this one right yet. |
+| sh2 | Automusic doesn't play this one right yet. |
+| spectmorph-voices | Plays only the bass singer on "ah", not the tenor, the soprano or other vowels. |
+| jsteel | Automusic doesn't play this one right yet. |
+| drumbrute | Automusic can't play this one yet, so it stays silent. |

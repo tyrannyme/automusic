@@ -20,7 +20,7 @@ fn directory(path: str) -> str {
 fn whitespace(b: u8) -> bool { b==32 || b==9 || b==13 || b==10 }
 fn word_char(b: u8) -> bool { (b>=65 && b<=90) || (b>=97 && b<=122) || b==95 || (b>=48 && b<=57) }
 
-fn sfz_text(bank: Bank, name: str, mut archives: Vec<zip.Archive>, mut stack: Vec<str>, mut shared: Vec<Vec<str>>) -> str
+fn sfz_text(bank: Bank, name: str, mut archives: Vec<Shelf>, mut stack: Vec<str>, mut shared: Vec<Vec<str>>) -> str
     needs { std.sys.Fs } fails { Problem } {
     if stack.len()>20 || listed(stack,name) { fail Problem { message:"Recursive SFZ include $name." } }
     stack.push(name.clone())
@@ -109,7 +109,7 @@ fn sfz_region(bank: str, parent: str, r: Map<str,str>, trigger: str) -> Region f
         lovel:argument(r.get("lovel") ?? "0")?, hivel:argument(r.get("hivel") ?? "127")?,
         sequence:argument(r.get("seq_length") ?? "1")?,position:argument(r.get("seq_position") ?? "1")?,
         mode:r.get("loop_mode") ?? "no_loop",
-        start:decimal(r.get("loop_start") ?? "0")?,end:decimal(r.get("loop_end") ?? "-1")?,
+        start:decimal(r.get("loop_start") ?? "0")?,end:decimal(r.get("loop_end") ?? "-1")?,offset:decimal(r.get("offset") ?? "0")?.max(0.0),
         release_key:trigger!="attack",attack:decimal(r.get("ampeg_attack") ?? "0")?,
         release:decimal(r.get("ampeg_release") ?? "0.03")?,decay:decimal(r.get("ampeg_decay") ?? "0")?,
         sustain:decimal(r.get("ampeg_sustain") ?? "100")?/100.0,volume:decimal(r.get("volume") ?? "0")?,
@@ -168,7 +168,7 @@ fn sfz_bank(origin: Origin, packs: [Pack]) -> Bank needs { std.sys.Fs,std.sys.En
     if files.is_empty() { fail Problem { message:"No SFZ map for $key." } }
     let first = files[0].clone()
     for name in files { if name=="$key.sfz" || name.ends_with("/$key.sfz") { first = name.clone(); break } }
-    let archives: Vec<zip.Archive> = []
+    let archives: Vec<Shelf> = []
     let stack: Vec<str> = []; let names: Vec<Vec<str>> = []
     let text = sfz_text(bank,first,mut archives,mut stack,mut names)?
     bank.regions = read_regions(text,key,directory(first))?
@@ -185,7 +185,8 @@ fn banks(c: Catalog, p: Piece) -> Vec<Bank> needs { std.sys.Fs,std.sys.Env,std.s
         for part in p.parts {
             if part.mute || (solo && !part.solo) { continue }
             if part.instrument==origin.id {
-                maps.push(sfz_bank(origin,packs)?)
+                // A silent one leaves its part without sound, and the rest of the piece plays.
+                maps.push(if origin.silent { Bank { name:origin.id.clone(),packs:[],regions:[] } } else { sfz_bank(origin,packs)? })
                 break
             }
         }

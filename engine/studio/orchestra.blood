@@ -99,7 +99,7 @@ fn orchestra(p: Piece, packs: [Pack]) -> Orchestra needs { std.sys.Fs, std.sys.E
     let sections = try { std.json.decode<Map<str,Section>>(std.sys.Fs.read_text("${data_path()?}/maps/orchestra.json")?)? }
         catch { _ => fail Problem { message:"Cannot load the orchestral map. Restore the data folder beside Automusic." } }
     let sources = Map.new<str,Spline>()
-    let archives: Vec<zip.Archive> = []
+    let archives: Vec<Shelf> = []
     let bank = pack("orchestra",packs)?
     for part in p.parts {
         if part.mute { continue }

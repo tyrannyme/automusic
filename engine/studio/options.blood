@@ -71,6 +71,10 @@ fn options(argv: [str]) -> Args fails { Problem } {
         if many {
             let items = a.many.remove(k) ?? []
             items.push(move v)
+            // --try takes several names in a row. A file is the piece.
+            if k=="try" && pair.len()==1 {
+                while i<argv.len() && !argv[i].starts_with("--") && !argv[i].contains(".") && !argv[i].contains("/") { items.push(argv[i].clone()); i += 1 }
+            }
             a.many.insert(k.clone(),move items)
         } else { a.values.insert(k.clone(),move v) }
     }

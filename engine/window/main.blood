@@ -18,11 +18,11 @@ struct Player {
     mixer: Mixer = Mixer {}
     form: Form = Form {}, stretch: Option<[u64;2]> = .None, span: Option<[u64;2]> = .None
     modified:bool = false
-    first: u64 = 0, files: Files = Files {}, edit: Editing = Editing {}, sounds: Vec<str>
+    first: u64 = 0, files: Files = Files {}, edit: Editing = Editing {}, sounds: studio.Finder = studio.Finder { rows:[] }
     undo: bool = false, redo: bool = false
     feedback: Feedback, p: studio.Piece, threads: Vec<Thread>, light: Vec<f32>, peaks: Vec<[f32;2]>, time: auto.time.Time
     image: ui.ImageId = ui.ImageId.none(), zoom: f64 = 1.0, restart: bool = false
-    looped: bool = false, levels: Vec<Vec<f64>>
+    looped: bool = false, levels: Vec<Vec<f64>>, quiet: str = ""
 }
 fn Player.level(t: Player) -> f32 {
     let i = (t.time.now*50.0).to_u64()
@@ -110,7 +110,7 @@ fn go(words: Vec<str>,quit:std.sync.Channel<bool>,movies:std.sync.Channel<MovieJ
     let back = 0.0f64
     if args.is_empty() && reopened(std.sys.Env.var("AUTO_REOPEN") ?? "") is .Some((at,path)) { args = [path.clone()]; back = at }
     let tracks: Vec<Recording> = []
-    let player = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:[],p:studio.Piece { format:1,parts:[] },light:[],peaks:[],time:auto.time.Time { frame:1.0/48000.0 },sounds:studio.sounds()? }
+    let player = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:[],p:studio.Piece { format:1,parts:[] },light:[],peaks:[],time:auto.time.Time { frame:1.0/48000.0 },sounds:studio.all_sounds()? }
     if !args.is_empty() && args[0]!="" {
         if std.sys.Fs.stat(args[0])?.kind==.Dir && !(try { std.sys.Fs.stat(studio.join(args[0],"piece.json"))?.kind==.File } catch { _ => false }) {
             player.scan(args[0]); player.files.page = true
@@ -222,6 +222,7 @@ fn go(words: Vec<str>,quit:std.sync.Channel<bool>,movies:std.sync.Channel<MovieJ
         try {
             if w.app.tool.answers(mut w.app.look,mut tracks,work)? { last = -1.0; w.changed(); if i>=tracks.len() { continue } }
         } catch { studio.Problem { message } => { w.app.look.keep(message); w.changed() } }
+        if w.app.tool.say_silent(mut w.app.look) { w.changed() }
         w.app.look.again(500)
         w.app.tool.monitor_tick(mut sound,tracks[i],mut w.app.look,queue,layers)
         if w.app.tool.follow(mut sound,tracks[i],mut w.app.look) { last = -1.0; w.changed() }

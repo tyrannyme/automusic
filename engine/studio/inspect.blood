@@ -5,9 +5,16 @@ fn description(mut w: std.json.Writer, inst: Instrument, full: bool) {
     w.field_str("name",inst.name)
     w.field_str("family",inst.family)
     w.field_str("about",inst.about)
+    if inst.caution!="" { w.field_str("caution",inst.caution) }
     if inst.hits.len()>0 {
         if full { w.field("notes",inst.hits) }
         else { w.field_str("notes","a kit. `automusic instruments ${inst.name}` lists its sounds") }
+    } else if full && inst.keys.len()>1 {
+        // With silent keys between them, a first and a last one would mislead.
+        w.key("keys"); w.begin_array()
+        for k in inst.keys { w.str(if k[0]==k[1] { pitch_name(k[0]) } else { "${pitch_name(k[0])} to ${pitch_name(k[1])}" }) }
+        w.end_array()
+        w.field("midi_keys",inst.keys)
     } else if inst.bounds.len()==2 {
         w.key("range"); w.begin_array()
         for key in inst.bounds { w.str(pitch_name(key)) }
@@ -19,15 +26,25 @@ fn description(mut w: std.json.Writer, inst: Instrument, full: bool) {
     w.end_object()
 }
 
-fn instruments(c: Catalog, names: [str]) -> str fails { Problem } {
+fn instruments(mut c: Catalog, names: [str]) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
     let w = std.json.Writer.new()
-    if names.len()>1 { fail Problem { message:"Choose one instrument to describe." } }
-    if names.len()==1 { description(mut w,c.instruments[require_instrument(c,names[0])?],true) }
-    else {
-        w.begin_object(); w.key("instruments"); w.begin_array()
-        for inst in c.instruments { description(mut w,inst,false) }
-        w.end_array(); w.end_object()
+    if !names.is_empty() {
+        let name = std.text.join(names.to_vec()," ")
+        // Any other word searches.
+        if instrument_index(c,name) is .None {
+            let f = finder(c)?
+            if (f.rows.find_index { s => s.name==name }) is .None { return list_sounds(c,name)? }
+            expand(mut c,[name.clone()])?
+        }
+        description(mut w,c.instruments[require_instrument(c,name)?],true)
+        return std.json.Writer.finish(move w)
     }
+    w.begin_object(); w.key("instruments"); w.begin_array()
+    for inst in c.instruments { description(mut w,inst,false) }
+    w.end_array()
+    let more = finder(c)?.rows.len()-c.instruments.len()
+    w.field_str("more","These are built in. $more extra instruments download when a piece needs them: find one with list WORD.")
+    w.end_object()
     std.json.Writer.finish(move w)
 }
 

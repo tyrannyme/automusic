@@ -5,7 +5,7 @@ namespace studio
 struct Region {
     file: str, low: u64, high: u64, center: u64
     lovel: u64, hivel: u64, sequence: u64, position: u64
-    mode: str, start: f64, end: f64, release_key: bool
+    mode: str, start: f64, end: f64, offset: f64, release_key: bool
     attack: f64, release: f64, decay: f64, sustain: f64
     volume: f64, tracking: f64, pan: f64, tuning: f64
 }
@@ -68,8 +68,7 @@ fn fir(up: u64, down: u64, taps_per_side: u64, beta: f64, cutoff: f64) -> Vec<f6
     taps
 }
 
-fn polyphase(x: [f32], numerator: u64, denominator: u64, taps_per_side: u64, beta: f64, cutoff: f64) -> Vec<f32> {
-    if numerator==denominator { return x.to_vec() }
+fn lowest(numerator: u64, denominator: u64) -> (u64,u64) {
     let a = numerator
     let b = denominator
     while b>0 {
@@ -77,13 +76,18 @@ fn polyphase(x: [f32], numerator: u64, denominator: u64, taps_per_side: u64, bet
         a = b
         b = rest
     }
-    let up = numerator/a
-    let down = denominator/a
+    (numerator/a,denominator/a)
+}
+
+// At most as many frames as someone is going to hear.
+fn polyphase(x: [f32], numerator: u64, denominator: u64, taps_per_side: u64, beta: f64, cutoff: f64, most: u64 = std.u64.MAX) -> Vec<f32> {
+    if numerator==denominator { return x.to_vec() }
+    let (up,down) = lowest(numerator,denominator)
     let taps = fir(up,down,taps_per_side,beta,cutoff)
     let half = taps.len()/2
     let h = Vec.filled(taps.len(),0.0f32)
     for k in 0..taps.len() { h[k] = taps[k].to_f32()*up.to_f32() }
-    let count = (x.len()/2*up+down-1)/down
+    let count = std.num.min((x.len()/2*up+down-1)/down,most)
     let audio = Vec.filled(2*count,0.0f32)
     for i in 0..count {
         let center = i*down
@@ -102,26 +106,23 @@ fn polyphase(x: [f32], numerator: u64, denominator: u64, taps_per_side: u64, bet
     audio
 }
 
-fn member(bank: Bank, name: str, mut archives: Vec<zip.Archive>) -> Vec<u8>
+fn member(bank: Bank, name: str, mut archives: Vec<Shelf>) -> Vec<u8>
     needs { std.sys.Fs } fails { Problem } {
     let opts = zip.Options { max_archive_bytes: 2000000000, max_inflated_bytes: 3000000000,
         max_entry_bytes: 512000000, max_inflate_bytes: 512000000, max_entries: 100000 }
     for index in 0..bank.packs.len() {
         if archives.len()<=index {
-            let path = bank.packs[index]
-            let data = try { std.sys.Fs.read(path)? } catch { _ => fail Problem { message:"Cannot read $path. Fetch the pack first." } }
-            let archive = try { zip.Archive.from_bytes_with(data,opts)? } catch { _ => fail Problem { message:"Invalid pack $path." } }
-            archives.push(move archive)
+            archives.push(shelf(bank.packs[index])?)
         }
-        if archives[index].find(name) is .None { continue }
-        let data = try { archives[index].bytes(name,opts)? } catch { _ => fail Problem { message:"Damaged recording $name." } }
+        if !archives[index].rows.contains(name) { continue }
+        let data = try { archives[index].take(name,opts)? } catch { _ => fail Problem { message:"Damaged recording $name." } }
         if bank.checksums.len()>0 && (bank.checksums.get(name) ?? "")!=digest(data) { fail Problem { message:"Unlisted or damaged member $name." } }
         return data
     }
     fail Problem { message:"Missing recording $name." }
 }
 
-fn read_recording(bank: Bank, name: str, mut archives: Vec<zip.Archive>) -> Recording
+fn read_recording(bank: Bank, name: str, mut archives: Vec<Shelf>) -> Recording
     needs { std.sys.Fs, auto.formats.Reader } fails { Problem } {
     let data = member(bank,name,mut archives)?
     let lower = std.text.ascii_lower_str(name)
@@ -146,11 +147,11 @@ fn prepare(score: Piece, move maps: Vec<Bank>) -> Library
     if p.room!=0.0 && (room=="church" || room=="church-near") {
         let file = if room=="church" { "far-wide.flac" } else { "far-close.flac" }
         let bank = pack("church",packs)?
-        let archives: Vec<zip.Archive> = []
+        let archives: Vec<Shelf> = []
         sounds.insert("church",read_recording(bank,file,mut archives)?)
     }
     for bank in maps {
-        let archives: Vec<zip.Archive> = []
+        let archives: Vec<Shelf> = []
         for part in p.parts {
             if part.instrument!=bank.name || part.mute { continue }
             for note in part.notes {
@@ -178,21 +179,28 @@ fn add_layer(mut y: [f32], recording: Recording, r: Region, note: [f64], stop: u
     let at = if r.release_key { stop } else { 0u64 }
     if at>=y.len()/2 { return }
     let pitched = (step-1.0).abs()>0.000001
-    let converted = if pitched { resample(recording.pcm,1000,std.num.max(1u64,(1000.0*step).round_ties_even().to_u64())) } else { Vec.new<f32>() }
-    let x = if pitched { converted.view_of() } else { recording.pcm.view_of() }
+    let down = if pitched { std.num.max(1u64,(1000.0*step).round_ties_even().to_u64()) } else { 1000u64 }
+    let (p,q) = lowest(1000,down)
+    let whole = (recording.pcm.len()/2*p+q-1)/q
     let ratio = RATE/recording.rate.to_f64()/step
     let a = (r.start*ratio).round_ties_even().to_u64()
-    let b = if r.end<0.0 { x.len()/2 } else { std.num.min(x.len()/2,((r.end+1.0)*ratio).round_ties_even().to_u64()) }
+    let b = if r.end<0.0 { whole } else { std.num.min(whole,((r.end+1.0)*ratio).round_ties_even().to_u64()) }
+    // Where the sound begins in the recording.
+    let from = std.num.min((r.offset*ratio).round_ties_even().to_u64(),whole)
     let length = stop+frames(r.release)
-    let looping = (r.mode=="loop_continuous" || r.mode=="loop_sustain") && b>a && length>b
+    let looping = (r.mode=="loop_continuous" || r.mode=="loop_sustain") && b>a && from+length>b
     let sustained = r.mode!="one_shot" && !r.release_key
-    let count = if looping { length } else if sustained { std.num.min(length,x.len()/2) } else { x.len()/2 }
+    let count = if looping { length } else if sustained { std.num.min(length,whole-from) } else { whole-from }
     let attack = std.num.min(count,frames(r.attack))
     let decay = std.num.min(count-attack,frames(r.decay))
     let gain = (db(r.volume)*(note[3]/127.0).pow(r.tracking/100.0)).to_f32()
     let pan = [(1.0-r.pan).min(1.0).to_f32(),(1.0+r.pan).min(1.0).to_f32()]
-    for i in 0..std.num.min(count,y.len()/2-at) {
-        let j = if looping && i>=b { a+(i-b)%(b-a) } else { i }
+    let heard = std.num.min(count,y.len()/2-at)
+    let needed = if looping { std.num.min(b,from+heard) } else { from+heard }
+    let converted = if pitched { polyphase(recording.pcm,1000,down,10,5.0,1.0,needed) } else { Vec.new<f32>() }
+    let x = if pitched { converted.view_of() } else { recording.pcm.view_of() }
+    for i in 0..heard {
+        let j = if looping && from+i>=b { a+(from+i-b)%(b-a) } else { from+i }
         for c in 0u64..2 {
             let v = x[2*j+c]
             if sustained && i>=stop { v *= ramp(i-stop,count-stop,1.0,0.0) }
@@ -226,10 +234,14 @@ fn sampled(lib: Library, name: str, note: [f64], dur: f64, available: u64) -> Ve
     y
 }
 
-fn sample_home() -> str needs { std.sys.Env } {
+fn sample_home() -> str needs { std.sys.Fs,std.sys.Env } {
     if std.sys.Env.var("AUTOMUSIC_HOME") is .Some(path) { return path.clone() }
     if std.sys.Env.var("LOCALAPPDATA") is .Some(path) { return "$path/automusic" }
     if std.sys.Env.var("XDG_CACHE_HOME") is .Some(path) { return "$path/automusic" }
-    if std.sys.Env.var("HOME") is .Some(path) { return "$path/.cache/automusic" }
+    if std.sys.Env.var("HOME") is .Some(path) {
+        // A Mac has its own folder for this. Recordings from before stay where they are.
+        if std.os.macos() && (try { std.sys.Fs.stat("$path/.cache/automusic")?.kind!=.Dir } catch { _ => true }) { return "$path/Library/Caches/automusic" }
+        return "$path/.cache/automusic"
+    }
     ".automusic"
 }

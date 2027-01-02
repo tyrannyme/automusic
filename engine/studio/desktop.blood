@@ -1,13 +1,5 @@
 namespace studio
 
-pub fn sounds() -> Vec<str> needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
-    let names: Vec<str> = []
-    let c = catalog()?
-    for item in c.instruments { names.push(item.name.clone()) }
-    names.sort()
-    move names
-}
-
 pub fn score_file(path: str) -> Piece needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
     // Only the isolated runner may evaluate a dropped score.
     if std.text.ascii_lower_str(path).ends_with(".py") { fail Problem { message:"Render the script first, then open its take folder." } }

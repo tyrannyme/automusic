@@ -15,7 +15,7 @@ fn hammer(v: f64, felt: bool) -> f64 {
 fn strings(p: Piece, packs: [Pack]) -> Map<str,StringSample> needs { Mpeg, auto.formats.Reader, std.sys.Fs, std.sys.Env,std.sys.Process, Fourier } fails { Problem } {
     let sounds = Map.new<str,StringSample>()
     let bank = pack("piano",packs)?
-    let archives: Vec<zip.Archive> = []
+    let archives: Vec<Shelf> = []
     for part in p.parts {
         if !is_piano(part.instrument) || part.mute { continue }
         let rows = try { std.json.decode<Map<str,Map<str,str>>>(std.sys.Fs.read_text("${data_path()?}/maps/piano.json")?)? }

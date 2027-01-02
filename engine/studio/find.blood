@@ -1,0 +1,213 @@
+namespace studio
+
+// One search for the command, MCP and the window. It knows the built-in
+// instruments and the extra ones, whose recordings come when a piece needs them.
+pub struct Sound {
+    pub name: str, pub title: str, pub about: str, pub extra: bool
+    pub caution: str = "", wrong: bool = false, silent: bool = false
+    bytes: u64 = 0, files: Vec<Bundle> = []
+    names: Vec<str> = [], tags: Vec<str> = [], rest: Vec<str> = []
+}
+pub struct Finder { pub rows: Vec<Sound> }
+
+// Words people use, and what the instruments call it. A + joins words that belong together.
+fn alike() -> Vec<str> { [
+    "choir chorus singer singers singing: choir singer sung vowel ooh",
+    "voice voices vocal vocals human: voice vocal singer sung choir",
+    "rhodes wurlitzer wurli epiano ep: rhodes electric+piano tine",
+    "celeste: celesta",
+    "organ hammond: organ",
+    "drum drums drumkit drumset beat kit percussion: drum drums kit percussion",
+    "string strings: strings violin viola cello string",
+    "fiddle: violin erhu",
+    "contrabass: double+bass",
+    "winds wind woodwind woodwinds: woodwinds winds",
+    "horn horns: horn brass",
+    "sax: saxophone",
+    "keyboard keyboards keys: keys piano",
+    "chimes bell bells: bell bells chimes glockenspiel",
+    "mallet mallets: mallets glockenspiel marimba vibraphone xylophone",
+    "vibes: vibraphone",
+    "squeezebox: accordion",
+    "steelpan steeldrum: steel+drum",
+    "kettledrum kettledrums: timpani",
+    "handpan hangdrum: hang",
+    "hihat hat: hi+hat",
+    "cembalo clavecin: harpsichord",
+    "synth synths synthesizer synthesiser synthesizers electronic: synth synths synthesizer",
+    "fx sfx effect effects noise noises: fx effects noise foley",
+    "ambience ambient atmosphere nature weather: ambience rain wind storm pad",
+    "koto zither: zither guzheng",
+    "mbira: kalimba",
+    "guitar guitars: guitar guitars",
+    "bass basses: bass",
+    "trap hiphop: hip+hop 808 trap"
+] }
+
+fn terms(text: str) -> Vec<str> {
+    let plain = std.text.ascii_lower_str(text)
+    for (mark,letter) in [("ó","o"),("í","i"),("é","e"),("è","e"),("á","a"),("à","a"),("ü","u"),("ö","o"),("ä","a"),("ñ","n"),("đ","d")] {
+        if plain.contains(mark) { plain = std.text.replace(plain,mark,letter) }
+    }
+    let words: Vec<str> = []
+    let from = 0u64
+    for i in 0..plain.len()+1 {
+        if i<plain.len() && word_char(plain.byte(i)) && plain.byte(i)!=95 { continue }
+        if i>from { words.push(plain[from..i].clone()) }
+        from = i+1
+    }
+    words
+}
+
+fn Sound.ready(mut s: Sound, family: str, tags: [str]) {
+    s.names = terms(s.name); s.names.append_move(terms(s.title))
+    s.tags = terms(family)
+    for tag in tags { s.tags.append_move(terms(tag)) }
+    s.rest = terms(s.about)
+}
+
+fn finder(c: Catalog) -> Finder needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let rows: Vec<Sound> = []
+    for inst in c.instruments {
+        let s = Sound { name:inst.name.clone(),title:display_instrument(inst.name),about:inst.about.clone(),extra:false }
+        s.ready(inst.family,[]); rows.push(move s)
+    }
+    try {
+        let release = std.json.decode<Release>(library_page("release.json")?)?
+        for row in std.json.decode<Vec<Origin>>(library_page("catalog.json")?)? {
+            if instrument_index(c,row.id) is .Some(_) { continue }
+            let s = Sound { name:row.id.clone(),title:row.title.clone(),about:row.notes.clone(),extra:true,caution:row.caution.clone(),wrong:row.wrong,silent:row.silent,files:release.packs.get(row.id)? }
+            for file in s.files { s.bytes += file.bytes }
+            s.ready(std.text.join(row.family," "),row.instruments); rows.push(move s)
+        }
+    } catch {
+        Problem { message } => fail Problem { message:message.clone() },
+        _ => fail Problem { message:"Restore library.zip in the data folder of Automusic." }
+    }
+    Finder { rows:move rows }
+}
+/// For the window: the built-in ones by name, then the extra ones.
+pub fn all_sounds() -> Finder needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let c = catalog()?
+    c.instruments.sort_by { a,b => a.name.cmp(b.name) }
+    finder(c)?
+}
+
+/// The titles of the instruments in a piece that stay silent.
+pub fn Finder.silent(f: Finder, p: Piece) -> Vec<str> {
+    let names: Vec<str> = []
+    for s in f.rows { if s.silent && (p.parts.find_index { a => a.instrument==s.name }) is .Some(_) { names.push(s.title.clone()) } }
+    names
+}
+
+fn begins(words: [str], start: str) -> bool { for w in words { if w.starts_with(start) { return true } }; false }
+
+// How well one word names a sound, 0 for best.
+fn Sound.fits(s: Sound, word: str) -> Option<u64> {
+    if listed(s.names,word) { return .Some(0) }
+    if listed(s.tags,word) { return .Some(1) }
+    if word.len()<2 { return .None }
+    if begins(s.names,word) || begins(s.tags,word) { return .Some(2) }
+    if word.len()<3 { return .None }
+    if listed(s.rest,word) || (word.len()>3 && begins(s.rest,word)) { return .Some(3) }
+    if s.name.contains(word) { return .Some(4) }
+    .None
+}
+// Other ways to say one word, each as the words that belong together.
+fn others(word: str) -> Vec<Vec<str>> {
+    let one = if word.len()>3 && word.ends_with("s") { word[..word.len()-1].clone() } else { word.clone() }
+    let out: Vec<Vec<str>> = []
+    for line in alike() {
+        let halves = std.text.splitn(line,": ",2)
+        if halves.len()!=2 || !(listed(std.text.split(halves[0]," "),word) || listed(std.text.split(halves[0]," "),one)) { continue }
+        for other in std.text.split(halves[1]," ") { out.push(std.text.split(other,"+")) }
+    }
+    out
+}
+fn Sound.answers(s: Sound, word: str, more: [Vec<str>]) -> Option<u64> {
+    let best = s.fits(word)
+    if best is .None && word.len()>3 && word.ends_with("s") && !word.ends_with("ss") { best = s.fits(word[..word.len()-1]) }
+    if best is .Some(n) && n<3 { return best }
+    for parts in more {
+        let worst = 5u64
+        for part in parts {
+            if s.fits(part) is .Some(n) && n<3 { worst = std.num.max(worst,5+n) } else { worst = 99; break }
+        }
+        if worst<(if best is .Some(n) { n } else { 99u64 }) { best = .Some(worst) }
+    }
+    best
+}
+
+/// The places of the sounds that fit every word, best first, and built-in ones before extra ones,
+/// and the ones that don't play right last.
+pub fn Finder.find(f: Finder, query: str) -> Vec<u64> {
+    let small = ["a","an","the","of","and","or","with","for","some","any","like","instrument","instruments","sound","sounds"]
+    let words: Vec<str> = []; let more: Vec<Vec<Vec<str>>> = []
+    for w in terms(query) { if !listed(small,w) { more.push(others(w)); words.push(w.clone()) } }
+    let hits: Vec<(u64,u64)> = []
+    for i in 0..f.rows.len() {
+        let total = if f.rows[i].wrong { 2000u64 } else if f.rows[i].extra { 1000u64 } else { 0u64 }
+        let fits = true
+        for j in 0..words.len() {
+            if f.rows[i].answers(words[j],more[j]) is .Some(n) { total += n } else { fits = false; break }
+        }
+        if fits { hits.push((total,i)) }
+    }
+    hits.sort_by { a,b => if a.0<b.0 { .Less } else if a.0>b.0 { .Greater } else { a.1.cmp(b.1) } }
+    [hit.1 for hit in hits]
+}
+
+fn Sound.here(s: Sound) -> bool needs { std.sys.Fs,std.sys.Env } {
+    for file in s.files { if !here("${sample_home()}/samples/${file.name}",file.bytes) { return false } }
+    true
+}
+fn download(bytes: u64) -> str { if bytes>=1000000000 { "${bytes/1000000000}.${bytes/100000000%10} GB" } else { "${std.num.max(bytes/1000000,1u64)} MB" } }
+fn Sound.extras(s: Sound, mut w: std.json.Writer) needs { std.sys.Fs,std.sys.Env } {
+    w.field_str("download",download(s.bytes)); w.field_bool("here",s.here())
+}
+
+fn no_sound(f: Finder, name: str) -> Problem {
+    let hits = f.find(name); let word = name
+    if hits.is_empty() {
+        // Nothing fits every word: the last one is often the instrument itself.
+        let words = terms(name); words.reverse()
+        if words.len()>1 { for w in words { hits = f.find(w); if !hits.is_empty() { word = w; break } } }
+    }
+    if hits.is_empty() {
+        if auto.command.nearest(name,[s.name.clone() for s in f.rows]) is .Some(near) { hits = f.find(near) }
+    }
+    if hits.is_empty() { return Problem { message:"Unknown instrument or pack '$name'. Run list with one plain word, such as list strings, or samples list for packs." } }
+    let some = [f.rows[hits[i]].name.clone() for i in 0..std.num.min(hits.len(),5u64)]
+    let first = f.rows[hits[0]]
+    let more = if hits.len()>some.len() { " Run list $word for all ${hits.len()}." } else { "" }
+    Problem { message:"Unknown instrument or pack '$name'. Try instruments ${first.name}: ${first.about} Matches: ${std.text.join(some,", ")}.$more" }
+}
+
+fn list_sounds(c: Catalog, words: str, limit: u64 = 10, offset: u64 = 0) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+    let f = finder(c)?
+    let hits = f.find(words)
+    if hits.is_empty() { fail no_sound(f,words) }
+    if limit==0 { fail Problem { message:"Use --limit 1 or more." } }
+    let start = std.num.min(hits.len(),offset); let end = start+std.num.min(hits.len()-start,limit)
+    let own = hits.len()
+    for i in 0..hits.len() { if f.rows[hits[i]].extra { own = i; break } }
+    let query = if words=="" { "" } else { " $words" }
+    let w = std.json.Writer.new()
+    w.begin_object(); w.key("instruments"); w.begin_array()
+    for i in start..end {
+        let s = f.rows[hits[i]]
+        w.begin_object(); w.field_str("name",s.name)
+        if s.extra { w.field_str("title",s.title) }
+        w.field_str("about",s.about)
+        if s.caution!="" { w.field_str("caution",s.caution) }
+        if s.extra { s.extras(mut w) }
+        w.end_object()
+    }
+    w.end_array()
+    w.field_u64("omitted",hits.len()-end)
+    if end<hits.len() { w.field_str("next","list$query --offset $end --limit $limit") }
+    else if start<end { w.field_str("next","instruments ${f.rows[hits[start]].name}") }
+    if own>=end && own<hits.len() { w.field_str("extra","${hits.len()-own} extra instruments fit too. Their recordings come by themselves when a piece needs them: list$query --offset $own") }
+    w.end_object()
+    std.json.Writer.finish(move w)
+}

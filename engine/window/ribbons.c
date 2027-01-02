@@ -95,32 +95,35 @@ static WGPUBuffer dust_buffer(const float *data, unsigned notes, unsigned stride
 }
 // Dust is fixed in note space. Rebuild it only when notes enter or
 // leave the frame, or an edit changes an input to the particle generator.
+// The last two sets stay: a film is drawn at two places in turn.
 typedef struct { float seed, strength, count; } DustKey;
+typedef struct { WGPUBuffer buffer; DustKey *keys; unsigned notes, particles; } Dust;
 static WGPUBuffer visible_dust(const float *data,unsigned notes,unsigned stride,unsigned *count) {
-    static WGPUBuffer cached;
-    static DustKey *keys;
-    static unsigned length, particles;
-    int same = cached && length == notes;
-    for (unsigned i=0; same && i<notes; ++i) {
-        const float *note=data+i*stride;
-        same=keys[i].seed==note[stride-4] && keys[i].strength==note[3] && keys[i].count==note[11];
-    }
-    if (!same) {
-        DustKey *next=notes ? malloc(notes*sizeof(DustKey)) : NULL;
-        if (notes && !next) return NULL;
-        for (unsigned i=0;i<notes;++i) {
+    static Dust sets[2];
+    static unsigned recent;
+    for (unsigned k=0;k<2;++k) {
+        Dust *d=&sets[(recent+k)%2];
+        int same = d->buffer && d->notes == notes;
+        for (unsigned i=0; same && i<notes; ++i) {
             const float *note=data+i*stride;
-            next[i]=(DustKey){note[stride-4],note[3],note[11]};
+            same=d->keys[i].seed==note[stride-4] && d->keys[i].strength==note[3] && d->keys[i].count==note[11];
         }
-        unsigned n=0;
-        WGPUBuffer fresh=dust_buffer(data,notes,stride,&n);
-        if (!fresh) { free(next); return NULL; }
-        if (cached) wgpuBufferRelease(cached);
-        free(keys);
-        cached=fresh; keys=next; length=notes; particles=n;
+        if (same) { recent=(recent+k)%2; *count=d->particles; return d->buffer; }
     }
-    *count=particles;
-    return cached;
+    Dust next={NULL,notes ? malloc(notes*sizeof(DustKey)) : NULL,notes,0};
+    if (notes && !next.keys) return NULL;
+    for (unsigned i=0;i<notes;++i) {
+        const float *note=data+i*stride;
+        next.keys[i]=(DustKey){note[stride-4],note[3],note[11]};
+    }
+    next.buffer=dust_buffer(data,notes,stride,&next.particles);
+    if (!next.buffer) { free(next.keys); return NULL; }
+    recent=1-recent;
+    if (sets[recent].buffer) wgpuBufferRelease(sets[recent].buffer);
+    free(sets[recent].keys);
+    sets[recent]=next;
+    *count=next.particles;
+    return next.buffer;
 }
 static WGPURenderPassEncoder layers(WGPUCommandEncoder e,WGPUTextureView field,WGPUTextureView glow) {
     WGPURenderPassColorAttachment ca[2] = {WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT,WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT};

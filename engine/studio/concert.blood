@@ -145,7 +145,7 @@ fn concert(p: Piece, packs: [Pack]) -> Concert needs { std.sys.Fs, std.sys.Env,s
         catch { _ => fail Problem { message:"Cannot load maps/concert.json." } }
     let grid = concert_grid()
     let sources = Map.new<str,ConcertSource>()
-    let archives: Vec<zip.Archive> = []
+    let archives: Vec<Shelf> = []
     let bank = pack("concert",packs)?
     for part in p.parts {
         if part.mute || !part.instrument.starts_with("concert-") { continue }

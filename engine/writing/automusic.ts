@@ -131,7 +131,9 @@ export function song(title: string, settings: Settings) {
         wrong(
           "Unknown instrument " +
             instrument +
-            ". Try " +
+            ". Run list " +
+            instrument +
+            " to find one, or try " +
             nearest(String(instrument), instruments) +
             ".",
         );

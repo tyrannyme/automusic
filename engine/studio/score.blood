@@ -121,7 +121,7 @@ fn validate(p: Piece) fails { Problem } {
         fail Problem { message:"Use room 0–1, drive 0–10 and master -60 to 12 dB." }
     }
     let room = room_name(p)
-    if room!="hall" && room!="live-room" && room!="church-near" && room!="church" { fail Problem { message:"Unknown reverb $room." } }
+    if room!="hall" && room!="live-room" && room!="church-near" && room!="church" { fail Problem { message:"Unknown reverb $room. Use hall, live-room, church or church-near." } }
     if p.ppq<24 || p.ppq>32767 { fail Problem { message:"Use ppq from 24 to 32767." } }
     let prev = 0.0f64
     for row in p.tempo {

@@ -14,8 +14,9 @@ window *args:
 walk *jobs:
     AUTOMUSIC_WINDOW=engine/build/automusic python3 engine/walk.py {{jobs}}
 
-# Check editing, remarks and saving in the window, and a film. Needs NumPy, SciPy and FFmpeg
+# Check the search, editing, remarks and saving, and a film. Needs NumPy, SciPy and FFmpeg
 check:
+    AUTOMUSIC_CLI=engine/build/automusic python3 engine/find_check.py
     AUTOMUSIC_WINDOW=engine/build/automusic python3 engine/window_check.py
     AUTOMUSIC_WINDOW=engine/build/automusic python3 engine/video_check.py
 

@@ -49,7 +49,7 @@ fn write_mix(path: str, mix: Mix, looping: bool) needs { std.sys.Fs } fails { Pr
 // Words the program answers in the terminal. Anything else opens the window.
 pub fn answers(args: [str]) -> bool {
     if args.is_empty() { return false }
-    if listed(["mcp","--help","-h","--version","bounce","mix"],args[0]) { return true }
+    if listed(["mcp","help","--help","-h","--version","bounce","mix"],args[0]) { return true }
     for op in operations() { if op.name==args[0] { return true } }
     false
 }

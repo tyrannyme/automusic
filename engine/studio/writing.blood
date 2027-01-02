@@ -8,7 +8,7 @@ struct ScriptError { error: str }
 
 fn writing_names(c: Catalog) -> Vec<str> needs { std.sys.Process,std.sys.Fs } fails { Problem } {
     let root = bundled_data()?
-    let names = matching_names(c,"")
+    let names = [inst.name.clone() for inst in c.instruments]
     let cfg = std.json.decode<Config>(read_text("$root/library.json")?) ?? fail Problem { message:"Restore library.json beside the music module." }
     for id in cfg.ids { names.push(id.clone()) }
     names

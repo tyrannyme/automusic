@@ -220,7 +220,7 @@ impl auto.look.Tool for Player {
                 PART => { t.mixer.open = false; t.edit_part(n) }
                 MUTE => { t.p.parts[n].mute = !t.p.parts[n].mute; t.edit.request = MUTE }
                 SOLO => { t.p.parts[n].solo = !t.p.parts[n].solo; t.edit.request = SOLO }
-                INSTRUMENT => { t.p.parts[t.edit.part].instrument = t.sounds[n].clone(); t.edit.request = INSTRUMENT }
+                INSTRUMENT => { t.p.parts[t.edit.part].instrument = t.sounds.rows[n].name.clone(); t.edit.request = INSTRUMENT }
                 WHEN => { t.feedback.scope = n; t.feedback.targets = [] }
                 WHO => { t.feedback.part = n; t.feedback.targets = []; t.feedback.parts = [] }
                 SECTION => { t.time.go(studio.seconds(t.p,t.p.sections[n].beat)) }

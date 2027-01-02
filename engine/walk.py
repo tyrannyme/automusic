@@ -340,7 +340,7 @@ def menus(folder):
         "Open piece…": "file {here}/pieces/01.json\npause 8000\nsee Test 01",
         "Save score as…": "file {here}/$n-copy.json\npause 8000", "Export WAV…": "file {here}/$n.wav\npause 8000",
         "Export MIDI…": "file {here}/$n.mid\npause 8000",
-        "Title, tempo and length…": "see beats a minute", "Only some bars…": "see of 2", "Add part…": "see Find an instrument", "Choose take B…": "file {here}/pieces/02.json\npause 8000",
+        "Title, tempo and length…": "see beats a minute", "Only some bars…": "see of 2", "Add part…": "see Find an instrument, or one of 125 extra ones\ntype celesta\nwait 60\nsee Mustel Celesta", "Choose take B…": "file {here}/pieces/02.json\npause 8000",
     }
     made = {"Save score as…": "-copy.json", "Export WAV…": ".wav", "Export MIDI…": ".mid"}
 
@@ -854,8 +854,26 @@ def recordings(folder):
         env["AUTOMUSIC_SAMPLES_URL"] = str(here / "nowhere")
         run(here, song, "size 1600 1000\npause 20000\ntap Download\npause 20000\nprobe\nsee Try again\ntap Try again\npause 20000\nsee Try again\nclose", env=env)
         return "a failure offers another try"
+
+    def silent():
+        # An extra instrument that can't be played yet: nothing to download, its notes are there, the rest plays.
+        bells = score("Bells")
+        kit = dict(instrument="osiris-piano", name="Grand", notes=[[i, 60 + i, 0.5, 80] for i in range(4)])
+        here, song, env = begin("silent", dict(bells, parts=[*bells["parts"], kit]))
+        said = "see Osiris Piano stays silent. Automusic can’t play it yet."
+        run(here, song, f"size 1600 1000\npause 20000\n{said}\ngone Download the recordings?\nsee Grand\nshot {here}/silent.png\ntap OK\nwait 60\ngone stays silent\nkey M\nwait 60\nsee Grand\nclose", env=env)
+        plain = here / "plain.json"
+        plain.write_text(json.dumps(bells), encoding="utf-8")
+        run(here, plain, "size 1600 1000\npause 20000\ngone stays silent\nclose", env=env)
+        sound = [Path(f"{f}.listen1").read_bytes()[64:] for f in (song, plain)]
+        assert sound[0] == sound[1] and any(sound[0]), "The other parts changed"
+        alone = here / "alone.json"
+        alone.write_text(json.dumps(dict(bells, parts=[kit])), encoding="utf-8")
+        run(here, alone, f"size 960 600\npause 20000\n{said}\nshot {here}/alone.png\nprobe\nclose", env=env)
+        assert not (here / "home").exists()
+        return "a part that stays silent"
     with ThreadPoolExecutor(3) as pool:
-        return ", ".join(r.result() for r in [pool.submit(f, *a) for f, *a in ((listen,), (edited,), (export, "wav"), (export, "mp4"), (broken,))])
+        return ", ".join(r.result() for r in [pool.submit(f, *a) for f, *a in ((listen,), (edited,), (export, "wav"), (export, "mp4"), (broken,), (silent,))])
 
 
 class Line:

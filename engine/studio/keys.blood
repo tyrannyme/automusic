@@ -62,7 +62,7 @@ fn load_keys(p: Piece, packs: [Pack]) -> KeyBanks needs { Mpeg, auto.formats.Rea
         if !is_keys(name) || banks.maps.contains(name) { continue }
         let pack_id = if name=="muted-guitar" { "electric-guitar" } else { name.clone() }
         let bank = pack(pack_id,packs)?
-        let archives: Vec<zip.Archive> = []
+        let archives: Vec<Shelf> = []
         let rows = try { std.json.decode<Map<str,KeySet>>(std.sys.Fs.read_text("${data_path()?}/maps/$pack_id.json")?)? }
             catch { _ => fail Problem { message:"Cannot load maps/$pack_id.json." } }
         let entries = rows.into_entries()

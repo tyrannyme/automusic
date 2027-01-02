@@ -1,0 +1,52 @@
+namespace studio
+
+// A ZIP that stays on the disk. Its list is read once, and each recording when it's needed, so that
+// an instrument of three gigabytes takes no more memory than the notes of a piece.
+struct Shelf { path: str, rows: Map<str,Shelved> }
+struct Shelved { at: u64, size: u64, full: u64, crc: u32, stored: bool }
+
+fn two(b: [u8], i: u64) -> u64 { b[i].to_u64()+b[i+1].to_u64()*256 }
+fn four(b: [u8], i: u64) -> u64 { two(b,i)+two(b,i+2)*65536 }
+
+fn stretch(path: str, at: u64, size: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path,.Read)?
+    let data = try { std.sys.Fs.read_exact_at(fd,at,size)? } catch { e => { std.sys.Fs.close_quiet(move fd); fail e } }
+    std.sys.Fs.close_quiet(move fd)
+    data
+}
+
+fn shelf(path: str) -> Shelf needs { std.sys.Fs } fails { Problem } {
+    let whole = try { std.sys.Fs.stat(path)?.len } catch { _ => fail Problem { message:"Cannot read $path. Fetch the pack first." } }
+    let tail = std.num.min(whole,65557u64)
+    let end = try { stretch(path,whole-tail,tail)? } catch { _ => fail Problem { message:"Cannot read $path. Fetch the pack first." } }
+    let bad = Problem { message:"Invalid pack $path." }
+    if end.len()<22 { fail bad }
+    let i = end.len()-22
+    while four(end,i)!=101010256 { if i==0 { fail bad }; i -= 1 }
+    let (size,at) = (four(end,i+12),four(end,i+16))
+    if at+size>whole { fail bad }
+    let list = try { stretch(path,at,size)? } catch { _ => fail bad }
+    let s = Shelf { path:path.clone(),rows:Map.new<str,Shelved>() }
+    i = 0
+    while i<list.len() {
+        if i+46>list.len() || four(list,i)!=33639248 { fail bad }
+        let (method,name) = (two(list,i+10),two(list,i+28))
+        let next = i+46+name+two(list,i+30)+two(list,i+32)
+        if next>list.len() || (method!=0 && method!=8) { fail bad }
+        s.rows.insert(std.text.from_utf8_lossy(list[i+46..i+46+name]),Shelved {
+            at:four(list,i+42),size:four(list,i+20),full:four(list,i+24),crc:four(list,i+16).to_u32(),stored:method==0 })
+        i = next
+    }
+    s
+}
+
+/// The contents of one file, checked against the sum its ZIP gives.
+fn Shelf.take(s: Shelf, name: str, opts: zip.Options) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+    let row = s.rows.get_view(name) ?? fail zip.Error.Missing
+    let head = stretch(s.path,row.at,30)?
+    if four(head,0)!=67324752 { fail zip.Error.Malformed }
+    let one = zip.Archive.new()
+    one.put_entry(zip.Entry { path:name.clone(),method:if row.stored { .Stored } else { .Deflated },crc32:row.crc,uncompressed_size:row.full,
+        raw_compressed:stretch(s.path,row.at+30+two(head,26)+two(head,28),row.size)? })?
+    one.bytes(name,opts)?
+}

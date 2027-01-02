@@ -12,7 +12,7 @@ version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' studio/version.blo
 mkdir "$out" "$out/linux" "$out/licenses"
 
 encoder() {
-    local name=auto-ffmpeg-film-$1-8.1.2-r1 sha=$2 program=$3 dest=$4 tmp
+    local name=auto-ffmpeg-film-$1-8.1.2-r2 sha=$2 program=$3 dest=$4 tmp
     echo "$sha  $encoders/$name.tar.gz" | sha256sum -c --quiet -
     tmp=$(mktemp -d "$out/.encoder.XXXXXXXX")
     tar xf "$encoders/$name.tar.gz" --strip-components=1 -C "$tmp"
@@ -55,7 +55,7 @@ install -m755 "$space/build/wgpu/lib/libwgpu_native.so" "$out/linux/wgpu/lib/"
 install -m755 build/lib{lzma,mpg123,recordings}.so "$out/linux/"
 shared "$out/linux"
 install -m755 build/data/script "$out/linux/data/script"
-encoder linux 4524122f18d4344c27795107cfe130689f2fb85af1dbd645ef331a48e64114b4 ffmpeg "$out/linux"
+encoder linux 791b80c0d2f1625e4e5b267b557cf3b210803cb222ea563a1aaad6cca92bef1c ffmpeg "$out/linux"
 
 if [[ -n $libs ]]; then
     mkdir "$out/windows"
@@ -65,7 +65,7 @@ if [[ -n $libs ]]; then
     tools/script "$runner" "$out/windows/data" >&2
     mkdir -p "$out/licenses/script"; cp -R "$out/windows/data/notices/." "$out/licenses/script/"
     rm -r "$out/windows/data/notices"
-    encoder win64 5b207fe69805263f6f1145eb9a31aa3b16d9b540cd434110b1954fcb2db2dcfb ffmpeg.exe "$out/windows"
+    encoder win64 94085e3b0f2db8e9d638f3e9604d4989335e6ee3cdaafc7451df23bb82f7babb ffmpeg.exe "$out/windows"
 fi
 
 # The packer takes every size as it is drawn.
@@ -76,7 +76,7 @@ from pathlib import Path
 Path(sys.argv[1]).write_text(json.dumps({
     "id": "io.github.tyrannyme.automusic", "name": "Automusic", "command": "automusic",
     "repository": "tyrannyme/automusic", "version": sys.argv[2], "extensions": [],
-    "notes": "The first version for everyone: five songs, the window, and the command your agent plays it with.",
+    "notes": "A search finds all 125 extra instruments by name, by family or by what they sound like, for your agent and in the window. They load faster and need far less memory. Some don't play right yet and 8 stay silent for now, and the search says which. Videos export faster on some NVIDIA cards.",
 },indent=2)+"\n",encoding="utf-8")
 PYTHON
 

@@ -76,7 +76,7 @@ fn original_file(path: str, c: Catalog) -> Piece needs { std.sys.Fs,std.sys.Env,
 fn command(args: [str]) -> str needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std.sys.Process,std.tasks.Tasks,auto.formats.Reader,Mpeg,Fourier,Algebra,Notice,std.sys.Clock,auto.fetch.Web } fails { Problem } {
     if args.is_empty() { return guide_page(args)? }
     if args[0]=="--version" { return VERSION }
-    if args[0]=="--help" || args[0]=="-h" { return help("")? }
+    if args[0]=="--help" || args[0]=="-h" || args[0]=="help" { return help(if args.len()==2 { args[1] } else { "" })? }
     if args.len()==2 && (args[1]=="--help" || args[1]=="-h") { return help(args[0])? }
     if args[0]=="reply" && args.len()==4 { return reply(args[1],args[2],args[3])? }
     if args[0]=="guide" { return guide_page(args[1..])? }
@@ -86,11 +86,11 @@ fn command(args: [str]) -> str needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std
     if args[0]=="convert" { return convert_score(args,c)? }
     let a = options(args)?
     if args[0]=="create" { return create_score(mut c,a)? }
-    if args[0]=="list" { return list_sounds(c,a)? }
+    if args[0]=="list" { return list_sounds(c,std.text.join(a.files," "),argument(a.get("limit","10"))?,argument(a.get("offset","0"))?)? }
     if args[0]=="compare" { return compare(mut c,a)? }
     if args[0]=="audition" { return audition(mut c,a)? }
     if args[0]=="samples" { return samples(mut c,a.files)? }
-    if args[0]=="instruments" { expand(mut c,a.files)?; return instruments(c,a.files)? }
+    if args[0]=="instruments" { return instruments(mut c,a.files)? }
     if listed(["inspect","show","check","render","change","edit"],args[0]) && a.files.len()==1 {
         let p = opened(a.files[0],c)?
         if args[0]=="render" { adjust(mut p,a)? }

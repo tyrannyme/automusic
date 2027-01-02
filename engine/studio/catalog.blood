@@ -3,7 +3,9 @@ namespace studio
 @derive(std.Json)
 struct Instrument {
     name: str, family: str, about: str, program: u64, packs: Vec<str>, options: Vec<str>
-    bounds: Vec<u64>, hits: Map<str,str>, drum: bool, monophonic: bool, takes: u64
+    bounds: Vec<u64>, hits: Map<str,str>, drum: bool, monophonic: bool, takes: u64, keys: Vec<Vec<u64>> = []
+    // What to know before choosing it: see Origin.
+    caution: str = "", silent: bool = false
 }
 @derive(std.Json)
 struct Program { n: u64, instrument: str }

@@ -34,7 +34,7 @@ fn store_mix(path:str,stamp:str,pcm:[i16]) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.write_atomic("$path.listen1",stamped_mix(stamp,pcm))?; true } catch { _ => false }
 }
 fn make_shape(mix: studio.Timeline,stamp: str) -> Shape needs { studio.Fourier } {
-    let t = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:strands(mix.score),p:mix.score.clone(),light:[],peaks:[],time:auto.time.Time {},sounds:[] }
+    let t = Player { feedback:Feedback { path:"",stamp:"" },levels:[],threads:strands(mix.score),p:mix.score.clone(),light:[],peaks:[],time:auto.time.Time {},sounds:studio.Finder { rows:[] } }
     t.analyse(studio.analysis_signal(mix.audio))
     let contours: Vec<Vec<f64>> = []
     for e in t.threads { contours.push(e.envelope.clone()) }

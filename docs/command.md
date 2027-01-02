@@ -5,7 +5,7 @@
 ```sh
 automusic guide              # a two-bar song and the first commands
 automusic guide writing      # a whole song, and how to write one
-automusic list bell          # instruments that match a word
+automusic list celesta       # instruments that fit a name, a family or a kind of sound
 automusic inspect song.ts    # length, parts, notes and warnings, without rendering
 automusic render song.ts     # a new take: the mix, the score and its measurements
 automusic video song.ts lights.mp4 --4k
@@ -42,10 +42,12 @@ automusic samples list            # what is on this computer
 automusic samples fetch piano     # get some ahead of time
 ```
 
+`list` searches the built-in instruments and 125 extra ones, and says how big each download is and whether it’s here already. Some of the extra ones [don’t play right yet, or stay silent](sources.md#not-right-yet), and `list` says which.
+
 ## Settings
 
 | Variable | |
 | --- | --- |
-| `AUTOMUSIC_HOME` | The folder for the recordings |
+| `AUTOMUSIC_HOME` | The folder for the recordings. Without it: `~/.cache/automusic` on Linux, `%LOCALAPPDATA%\automusic` on Windows, `~/Library/Caches/automusic` on a Mac (or `~/.cache/automusic`, if it’s there from before) |
 | `AUTOMUSIC_SAMPLES_URL` | A folder or web address that has the recordings, in place of GitHub |
 | `AUTOMUSIC_FFMPEG` | Another FFmpeg for films and MP3. A small one comes with Automusic |
