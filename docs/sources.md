@@ -41,7 +41,9 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | amber-tines | Amber Tines |  | CC0-1.0 |
 | bear-sax | Bear Sax | Karoryfer Samples | CC0-1.0 |
 | big-little-bass | Big Little Bass | Karoryfer Samples | CC0-1.0 |
+| big-rusty-drums | Big Rusty Drums | Karoryfer Samples | CC0-1.0 |
 | bigcat-cello | Karoryfer x bigcat cello | Karoryfer Samples and bigcat instruments | CC0-1.0 |
+| black-and-green-guitars | Black And Green Guitars | Karoryfer Samples | CC0-1.0 |
 | black-lodge-metal | Black Lodge Metal | Black Lodge Games, LLC | CC0-1.0 |
 | body-percussion | Body Percussion | D. Smolken | CC0-1.0 |
 | caveman-cosmonaut | Caveman Cosmonaut | Karoryfer Samples | CC0-1.0 |
@@ -112,6 +114,7 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | freepats-xylophone | Xylophone | Versilian Studios & FreePats | CC0-1.0 |
 | ganjo | Ganjo | itsclipping | CC0-1.0 |
 | gogodze-phu-vol-i | Gogodze Phu Vol I | Karoryfer Samples | CC0-1.0 |
+| gogodze-phu-vol-ii | Gogodze Phu Vol II | Karoryfer Samples | CC0-1.0 |
 | growlybass | Growlybass | Karoryfer Samples | CC0-1.0 |
 | horse-pulse | Horse Pulse | Karoryfer Samples | CC0-1.0 |
 | jrhodes-gm | Rhodes Mark I · Stage 73 | Jeff Learman | CC0-1.0 |
@@ -119,15 +122,21 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | legato-vocal | Hadzi-Fia · A vowel | Karoryfer Samples | CC0-1.0 |
 | libre-sample-pack | The Libre Sample Pack · One-Shots | TeaBoi, Lifeline, Klassic, DJ_PIXEL, unikub and Pixus | CC0-1.0 |
 | meatbass | Meatbass | Karoryfer Samples | CC0-1.0 |
+| meta-nylon-guitar | Meta Nylon Guitar | Meta Creative Audio | CC0-1.0 |
 | mustel | Mustel Celesta | Neil Bickford, Patrick Gardner, Grant Huang and Samuel Neubuerger | CC0-1.0 |
+| osiris-piano | Osiris Piano | Karoryfer Samples and Versilian Studios | CC0-1.0 |
 | panflute | Bamboo Pan Flute | SamsterBirdies | CC0-1.0 |
+| pastabass | Pastabass | Karoryfer Samples and Space Coyote | CC0-1.0 |
 | producer-mouth | Producer Space · Mouth Percussion | Producer Space / Creative Nevada Limited | CC0-1.0 |
 | producer-spanish | Producer Space · Spanish Dance Vocals | Producer Space / Creative Nevada Limited | CC0-1.0 |
+| producer-voices | Producer Space · Vocal cuts | Producer Space / Creative Nevada Limited | CC0-1.0 |
 | sardin-music-box | Sardin Music Box | Joseph Sardin | CC0-1.0 |
+| scarypiano | Scarypiano | Karoryfer Samples | CC0-1.0 |
 | sh2 | Roland SH-2 · Four colors | Richard Taylor (Modular Samples) | CC0-1.0 |
 | sitar-and-strings | Sitar & Chamber Strings | Dr. Narayan Bhagawan Raikar and Sam Gossner (Versilian Studios) | CC0-1.0 |
 | slow-tide | Slow Tide |  | CC0-1.0 |
 | smolken-double-bass | D. Smolken's first double bass library | D. Smolken | CC0-1.0 |
+| sneakybass | Sneakybass | Karoryfer Samples | CC0-1.0 |
 | spectmorph-voices | SpectMorph · Three Voices | SpectMorph project · Claudia, Mirko and Sven | CC0-1.0 |
 | squidpipes | Squidpipes | Karoryfer Samples | CC0-1.0 |
 | storm-arwen | Storm Arwen | Tsorthan Grove | CC0-1.0 |
