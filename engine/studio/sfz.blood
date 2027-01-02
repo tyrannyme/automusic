@@ -167,11 +167,13 @@ fn sfz_bank(origin: Origin, packs: [Pack]) -> Bank needs { std.sys.Fs,std.sys.En
     }
     if files.is_empty() { fail Problem { message:"No SFZ map for $key." } }
     let first = files[0].clone()
-    for name in files { if name=="$key.sfz" || name.ends_with("/$key.sfz") { first = name.clone(); break } }
+    if origin.map!="" { first = origin.map.clone() }
+    else { for name in files { if name=="$key.sfz" || name.ends_with("/$key.sfz") { first = name.clone(); break } } }
     let archives: Vec<Shelf> = []
     let stack: Vec<str> = []; let names: Vec<Vec<str>> = []
     let text = sfz_text(bank,first,mut archives,mut stack,mut names)?
-    bank.regions = read_regions(text,key,directory(first))?
+    if origin.map=="" { bank.regions = read_regions(text,key,directory(first))? }
+    else { read_voices(mut bank,text,directory(first))?; bank.name = origin.name() }
     bank
 }
 
@@ -184,9 +186,9 @@ fn banks(c: Catalog, p: Piece) -> Vec<Bank> needs { std.sys.Fs,std.sys.Env,std.s
     for origin in c.origins {
         for part in p.parts {
             if part.mute || (solo && !part.solo) { continue }
-            if part.instrument==origin.id {
+            if part.instrument==origin.name() {
                 // A silent one leaves its part without sound, and the rest of the piece plays.
-                maps.push(if origin.silent { Bank { name:origin.id.clone(),packs:[],regions:[] } } else { sfz_bank(origin,packs)? })
+                maps.push(if origin.silent { Bank { name:origin.name(),packs:[],regions:[] } } else { sfz_bank(origin,packs)? })
                 break
             }
         }

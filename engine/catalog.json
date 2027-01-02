@@ -686,7 +686,7 @@
   {
    "name": "concert-violins",
    "family": "strings",
-   "about": "Violin section, bowed with vibrato.",
+   "about": "Violin section, bowed with vibrato. Stereo, every dynamic.",
    "program": 40,
    "packs": [
     "concert"
@@ -706,7 +706,7 @@
   {
    "name": "concert-violins-tremolo",
    "family": "strings",
-   "about": "Violin section, tremolo.",
+   "about": "Violin section, tremolo. Stereo, every dynamic.",
    "program": 44,
    "packs": [
     "concert"
@@ -726,7 +726,7 @@
   {
    "name": "concert-violins-spiccato",
    "family": "strings",
-   "about": "Violin section, short bounced bows.",
+   "about": "Violin section, short bounced bows. Stereo, every dynamic.",
    "program": 48,
    "packs": [
     "concert"
@@ -746,7 +746,7 @@
   {
    "name": "concert-violins-pizz",
    "family": "strings",
-   "about": "Violin section, plucked.",
+   "about": "Violin section, plucked. Stereo, every dynamic.",
    "program": 45,
    "packs": [
     "concert"
@@ -766,7 +766,7 @@
   {
    "name": "concert-violas",
    "family": "strings",
-   "about": "Viola section, bowed with vibrato.",
+   "about": "Viola section, bowed with vibrato. Stereo, every dynamic.",
    "program": 41,
    "packs": [
     "concert"
@@ -786,7 +786,7 @@
   {
    "name": "concert-violas-tremolo",
    "family": "strings",
-   "about": "Viola section, tremolo.",
+   "about": "Viola section, tremolo. Stereo, every dynamic.",
    "program": 44,
    "packs": [
     "concert"
@@ -806,7 +806,7 @@
   {
    "name": "concert-violas-spiccato",
    "family": "strings",
-   "about": "Viola section, short bounced bows.",
+   "about": "Viola section, short bounced bows. Stereo, every dynamic.",
    "program": 48,
    "packs": [
     "concert"
@@ -826,7 +826,7 @@
   {
    "name": "concert-violas-pizz",
    "family": "strings",
-   "about": "Viola section, plucked.",
+   "about": "Viola section, plucked. Stereo, every dynamic.",
    "program": 45,
    "packs": [
     "concert"
@@ -846,7 +846,7 @@
   {
    "name": "concert-cellos",
    "family": "strings",
-   "about": "Cello section, bowed with vibrato.",
+   "about": "Cello section, bowed with vibrato. Stereo, every dynamic.",
    "program": 42,
    "packs": [
     "concert"
@@ -866,7 +866,7 @@
   {
    "name": "concert-cellos-tremolo",
    "family": "strings",
-   "about": "Cello section, tremolo.",
+   "about": "Cello section, tremolo. Stereo, every dynamic.",
    "program": 44,
    "packs": [
     "concert"
@@ -886,7 +886,7 @@
   {
    "name": "concert-cellos-spiccato",
    "family": "strings",
-   "about": "Cello section, short bounced bows.",
+   "about": "Cello section, short bounced bows. Stereo, every dynamic.",
    "program": 48,
    "packs": [
     "concert"
@@ -906,7 +906,7 @@
   {
    "name": "concert-cellos-pizz",
    "family": "strings",
-   "about": "Cello section, plucked.",
+   "about": "Cello section, plucked. Stereo, every dynamic.",
    "program": 45,
    "packs": [
     "concert"
@@ -926,7 +926,7 @@
   {
    "name": "concert-double-bass",
    "family": "strings",
-   "about": "Double bass, bowed without vibrato.",
+   "about": "Double bass, bowed without vibrato. Stereo, every dynamic.",
    "program": 43,
    "packs": [
     "concert"
@@ -946,7 +946,7 @@
   {
    "name": "concert-double-bass-vibrato",
    "family": "strings",
-   "about": "Double bass, bowed with vibrato.",
+   "about": "Double bass, bowed with vibrato. Stereo, every dynamic.",
    "program": 43,
    "packs": [
     "concert"
@@ -966,7 +966,7 @@
   {
    "name": "concert-double-bass-tremolo",
    "family": "strings",
-   "about": "Double bass, tremolo.",
+   "about": "Double bass, tremolo. Stereo, every dynamic.",
    "program": 44,
    "packs": [
     "concert"
@@ -986,7 +986,7 @@
   {
    "name": "concert-double-bass-spiccato",
    "family": "strings",
-   "about": "Double bass, short bounced bows.",
+   "about": "Double bass, short bounced bows. Stereo, every dynamic.",
    "program": 43,
    "packs": [
     "concert"
@@ -1006,7 +1006,7 @@
   {
    "name": "concert-double-bass-pizz",
    "family": "strings",
-   "about": "Double bass, plucked.",
+   "about": "Double bass, plucked. Stereo, every dynamic.",
    "program": 45,
    "packs": [
     "concert"
@@ -1026,7 +1026,7 @@
   {
    "name": "concert-harp",
    "family": "strings",
-   "about": "Concert harp. Every note rings out.",
+   "about": "Concert harp. Every note rings out. Stereo, every dynamic.",
    "program": 46,
    "packs": [
     "concert"
@@ -1046,7 +1046,7 @@
   {
    "name": "concert-flute",
    "family": "winds",
-   "about": "Flute without vibrato.",
+   "about": "Flute without vibrato. Stereo, every dynamic.",
    "program": 73,
    "packs": [
     "concert"
@@ -1066,7 +1066,7 @@
   {
    "name": "concert-flute-vibrato",
    "family": "winds",
-   "about": "Flute with vibrato.",
+   "about": "Flute with vibrato. Stereo, every dynamic.",
    "program": 73,
    "packs": [
     "concert"
@@ -1086,7 +1086,7 @@
   {
    "name": "concert-flute-expressive",
    "family": "winds",
-   "about": "Flute, each note swelling into vibrato. For long notes.",
+   "about": "Flute, each note swelling into vibrato. For long notes. Stereo, every dynamic.",
    "program": 73,
    "packs": [
     "concert"
@@ -1106,7 +1106,7 @@
   {
    "name": "concert-flute-staccato",
    "family": "winds",
-   "about": "Flute, short tongued notes.",
+   "about": "Flute, short tongued notes. Stereo, every dynamic.",
    "program": 73,
    "packs": [
     "concert"
@@ -1126,7 +1126,7 @@
   {
    "name": "concert-oboe",
    "family": "winds",
-   "about": "Oboe without vibrato.",
+   "about": "Oboe without vibrato. Stereo, every dynamic.",
    "program": 68,
    "packs": [
     "concert"
@@ -1146,7 +1146,7 @@
   {
    "name": "concert-oboe-vibrato",
    "family": "winds",
-   "about": "Oboe with vibrato.",
+   "about": "Oboe with vibrato. Stereo, every dynamic.",
    "program": 68,
    "packs": [
     "concert"
@@ -1166,7 +1166,7 @@
   {
    "name": "concert-oboe-staccato",
    "family": "winds",
-   "about": "Oboe, short tongued notes.",
+   "about": "Oboe, short tongued notes. Stereo, every dynamic.",
    "program": 68,
    "packs": [
     "concert"
@@ -1186,7 +1186,7 @@
   {
    "name": "concert-clarinet",
    "family": "winds",
-   "about": "Clarinet.",
+   "about": "Clarinet. Stereo, every dynamic.",
    "program": 71,
    "packs": [
     "concert"
@@ -1206,7 +1206,7 @@
   {
    "name": "concert-clarinet-staccato",
    "family": "winds",
-   "about": "Clarinet, short tongued notes.",
+   "about": "Clarinet, short tongued notes. Stereo, every dynamic.",
    "program": 71,
    "packs": [
     "concert"
@@ -1226,7 +1226,7 @@
   {
    "name": "concert-bassoon",
    "family": "winds",
-   "about": "Bassoon without vibrato.",
+   "about": "Bassoon without vibrato. Stereo, every dynamic.",
    "program": 70,
    "packs": [
     "concert"
@@ -1246,7 +1246,7 @@
   {
    "name": "concert-bassoon-vibrato",
    "family": "winds",
-   "about": "Bassoon with vibrato.",
+   "about": "Bassoon with vibrato. Stereo, every dynamic.",
    "program": 70,
    "packs": [
     "concert"
@@ -1266,7 +1266,7 @@
   {
    "name": "concert-bassoon-staccato",
    "family": "winds",
-   "about": "Bassoon, short tongued notes.",
+   "about": "Bassoon, short tongued notes. Stereo, every dynamic.",
    "program": 70,
    "packs": [
     "concert"
@@ -1286,7 +1286,7 @@
   {
    "name": "concert-horn",
    "family": "brass",
-   "about": "French horn.",
+   "about": "French horn. Stereo, every dynamic.",
    "program": 60,
    "packs": [
     "concert"
@@ -1306,7 +1306,7 @@
   {
    "name": "concert-horn-muted",
    "family": "brass",
-   "about": "French horn, muted.",
+   "about": "French horn, muted. Stereo, every dynamic.",
    "program": 60,
    "packs": [
     "concert"
@@ -1326,7 +1326,7 @@
   {
    "name": "concert-horn-staccato",
    "family": "brass",
-   "about": "French horn, short tongued notes.",
+   "about": "French horn, short tongued notes. Stereo, every dynamic.",
    "program": 60,
    "packs": [
     "concert"
@@ -1346,7 +1346,7 @@
   {
    "name": "concert-trumpet",
    "family": "brass",
-   "about": "Trumpet without vibrato.",
+   "about": "Trumpet without vibrato. Stereo, every dynamic.",
    "program": 56,
    "packs": [
     "concert"
@@ -1366,7 +1366,7 @@
   {
    "name": "concert-trumpet-vibrato",
    "family": "brass",
-   "about": "Trumpet with vibrato.",
+   "about": "Trumpet with vibrato. Stereo, every dynamic.",
    "program": 56,
    "packs": [
     "concert"
@@ -1386,7 +1386,7 @@
   {
    "name": "concert-trumpet-staccato",
    "family": "brass",
-   "about": "Trumpet, short tongued notes.",
+   "about": "Trumpet, short tongued notes. Stereo, every dynamic.",
    "program": 56,
    "packs": [
     "concert"
@@ -1406,7 +1406,7 @@
   {
    "name": "concert-trumpet-straight-mute",
    "family": "brass",
-   "about": "Trumpet with a straight mute.",
+   "about": "Trumpet with a straight mute. Stereo, every dynamic.",
    "program": 59,
    "packs": [
     "concert"
@@ -1426,7 +1426,7 @@
   {
    "name": "concert-trumpet-harmon-mute",
    "family": "brass",
-   "about": "Trumpet with a Harmon mute.",
+   "about": "Trumpet with a Harmon mute. Stereo, every dynamic.",
    "program": 59,
    "packs": [
     "concert"
@@ -1446,7 +1446,7 @@
   {
    "name": "concert-trombone",
    "family": "brass",
-   "about": "Tenor trombone.",
+   "about": "Tenor trombone. Stereo, every dynamic.",
    "program": 57,
    "packs": [
     "concert"
@@ -1466,7 +1466,7 @@
   {
    "name": "concert-trombone-vibrato",
    "family": "brass",
-   "about": "Tenor trombone, each note swelling into vibrato. For long notes.",
+   "about": "Tenor trombone, each note swelling into vibrato. For long notes. Stereo, every dynamic.",
    "program": 57,
    "packs": [
     "concert"
@@ -1486,7 +1486,7 @@
   {
    "name": "concert-trombone-staccato",
    "family": "brass",
-   "about": "Tenor trombone, short tongued notes.",
+   "about": "Tenor trombone, short tongued notes. Stereo, every dynamic.",
    "program": 57,
    "packs": [
     "concert"
@@ -1506,7 +1506,7 @@
   {
    "name": "concert-tuba",
    "family": "brass",
-   "about": "Tuba.",
+   "about": "Tuba. Stereo, every dynamic.",
    "program": 58,
    "packs": [
     "concert"
@@ -1526,7 +1526,7 @@
   {
    "name": "concert-tuba-staccato",
    "family": "brass",
-   "about": "Tuba, short tongued notes.",
+   "about": "Tuba, short tongued notes. Stereo, every dynamic.",
    "program": 58,
    "packs": [
     "concert"
@@ -1546,7 +1546,7 @@
   {
    "name": "concert-glockenspiel",
    "family": "mallets",
-   "about": "Glockenspiel. Small, high, bright. Every note rings out.",
+   "about": "Glockenspiel. Small, high, bright. Every note rings out. Stereo, every dynamic.",
    "program": 9,
    "packs": [
     "concert"
@@ -1566,7 +1566,7 @@
   {
    "name": "concert-marimba",
    "family": "mallets",
-   "about": "Marimba. Every note rings out.",
+   "about": "Marimba. Every note rings out. Stereo, every dynamic.",
    "program": 12,
    "packs": [
     "concert"
@@ -1586,7 +1586,7 @@
   {
    "name": "concert-timpani",
    "family": "percussion",
-   "about": "Timpani, single strokes, damped when the note ends.",
+   "about": "Timpani, single strokes, damped when the note ends. Stereo, every dynamic.",
    "program": 47,
    "packs": [
     "concert"
@@ -1606,7 +1606,7 @@
   {
    "name": "concert-timpani-roll",
    "family": "percussion",
-   "about": "Timpani roll, as long as the note.",
+   "about": "Timpani roll, as long as the note. Stereo, every dynamic.",
    "program": 47,
    "packs": [
     "concert"
@@ -1626,7 +1626,7 @@
   {
    "name": "concert-bass-drum",
    "family": "percussion",
-   "about": "Concert bass drum at any pitch.",
+   "about": "Concert bass drum at any pitch. Stereo, every dynamic.",
    "program": 36,
    "packs": [
     "concert"
@@ -1643,7 +1643,7 @@
   {
    "name": "concert-bass-drum-roll",
    "family": "percussion",
-   "about": "Bass drum roll at any pitch, as long as the note.",
+   "about": "Bass drum roll at any pitch, as long as the note. Stereo, every dynamic.",
    "program": 36,
    "packs": [
     "concert"
@@ -1660,7 +1660,7 @@
   {
    "name": "concert-snare",
    "family": "percussion",
-   "about": "Orchestral snare at any pitch.",
+   "about": "Orchestral snare at any pitch. Stereo, every dynamic.",
    "program": 38,
    "packs": [
     "concert"
@@ -1677,7 +1677,7 @@
   {
    "name": "concert-snare-roll",
    "family": "percussion",
-   "about": "Snare roll at any pitch, as long as the note.",
+   "about": "Snare roll at any pitch, as long as the note. Stereo, every dynamic.",
    "program": 38,
    "packs": [
     "concert"
@@ -1694,7 +1694,7 @@
   {
    "name": "concert-cymbal",
    "family": "percussion",
-   "about": "Crash cymbals at any pitch.",
+   "about": "Crash cymbals at any pitch. Stereo, every dynamic.",
    "program": 49,
    "packs": [
     "concert"
@@ -1711,7 +1711,7 @@
   {
    "name": "concert-cymbal-mallet",
    "family": "percussion",
-   "about": "Suspended cymbal with a soft mallet, at any pitch.",
+   "about": "Suspended cymbal with a soft mallet, at any pitch. Stereo, every dynamic.",
    "program": 51,
    "packs": [
     "concert"
@@ -1728,7 +1728,7 @@
   {
    "name": "concert-cymbal-stick",
    "family": "percussion",
-   "about": "Suspended cymbal with a stick, at any pitch.",
+   "about": "Suspended cymbal with a stick, at any pitch. Stereo, every dynamic.",
    "program": 51,
    "packs": [
     "concert"
@@ -1745,7 +1745,7 @@
   {
    "name": "concert-cymbal-swell",
    "family": "percussion",
-   "about": "Suspended cymbal swell at any pitch. Its top comes where the note ends.",
+   "about": "Suspended cymbal swell at any pitch. Its top comes where the note ends. Stereo, every dynamic.",
    "program": 49,
    "packs": [
     "concert"
@@ -1762,7 +1762,7 @@
   {
    "name": "concert-cymbal-roll",
    "family": "percussion",
-   "about": "Suspended cymbal roll at any pitch, as long as the note.",
+   "about": "Suspended cymbal roll at any pitch, as long as the note. Stereo, every dynamic.",
    "program": 51,
    "packs": [
     "concert"
@@ -1779,7 +1779,7 @@
   {
    "name": "concert-triangle",
    "family": "percussion",
-   "about": "Open triangle at any pitch.",
+   "about": "Open triangle at any pitch. Stereo, every dynamic.",
    "program": 81,
    "packs": [
     "concert"
@@ -1796,7 +1796,7 @@
   {
    "name": "concert-triangle-muted",
    "family": "percussion",
-   "about": "Muted triangle at any pitch.",
+   "about": "Muted triangle at any pitch. Stereo, every dynamic.",
    "program": 80,
    "packs": [
     "concert"
@@ -1813,7 +1813,7 @@
   {
    "name": "concert-triangle-roll",
    "family": "percussion",
-   "about": "Triangle roll at any pitch, as long as the note.",
+   "about": "Triangle roll at any pitch, as long as the note. Stereo, every dynamic.",
    "program": 81,
    "packs": [
     "concert"
@@ -1830,7 +1830,7 @@
   {
    "name": "concert-woodblock",
    "family": "percussion",
-   "about": "Woodblock at any pitch.",
+   "about": "Woodblock at any pitch. Stereo, every dynamic.",
    "program": 76,
    "packs": [
     "concert"
@@ -1847,7 +1847,7 @@
   {
    "name": "concert-kit",
    "family": "percussion",
-   "about": "Orchestral percussion on one part.",
+   "about": "Orchestral percussion on one part. Stereo, every dynamic.",
    "program": 0,
    "packs": [
     "concert"

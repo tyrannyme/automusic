@@ -76,7 +76,7 @@ from pathlib import Path
 Path(sys.argv[1]).write_text(json.dumps({
     "id": "io.github.tyrannyme.automusic", "name": "Automusic", "command": "automusic",
     "repository": "tyrannyme/automusic", "version": sys.argv[2], "extensions": [],
-    "notes": "A search finds all 125 extra instruments by name, by family or by what they sound like, for your agent and in the window. They load faster and need far less memory. Some don't play right yet and 8 stay silent for now, and the search says which. Videos export faster on some NVIDIA cards.",
+    "notes": "All 125 extra instruments play now, the way their makers set them up. 413 more instruments inside the collections have a name of their own: try list sitar or list war-tuba. Songs that use one of 39 extra instruments sound different, because Automusic played those wrong before. Search and warnings are clearer.",
 },indent=2)+"\n",encoding="utf-8")
 PYTHON
 

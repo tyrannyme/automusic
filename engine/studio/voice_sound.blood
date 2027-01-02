@@ -1,0 +1,593 @@
+namespace studio
+
+// The sound of one voice of a map: pitch, loop, envelopes, LFOs, filters, level and sides.
+// It is worked out 32 frames at a time. Filters and sides move in a straight line within them.
+
+const STEP: u64 = 32
+// A release, a decay or a choke falls by 90 dB in its time.
+const FALL: f64 = 10.361632918473207
+const SILENCE: f64 = 3.16227766e-5
+const SETTLING: f64 = 0.05
+
+// A controller on its curve. The ones that go below zero or past one count as they are.
+fn bent(bank: Bank, t: Turn, knob: f64) -> f64 {
+    let x = knob/127.0
+    if t.cc==136 || t.cc==140 || t.cc==141 { return x }
+    x = x.clamp(0.0,1.0)
+    let points = bank.curves.get_view(t.curve) ?? return x
+    let i = std.num.min((x*127.0).to_u64(),126u64)
+    points[i]+(points[i+1]-points[i])*(x*127.0-i.to_f64())
+}
+/// How far the controllers move everything in PLACES, and what the map added to them.
+fn settle(bank: Bank, v: MapVoice, knobs: [f64]) -> Vec<f64> {
+    let sums = Vec.filled(bank.places,0.0f64)
+    sums[AMPLITUDE] = 1.0
+    for t in v.turns {
+        let x = t.by*bent(bank,t,knobs[t.cc])
+        if t.to==AMPLITUDE { sums[AMPLITUDE] *= x/100.0 } else { sums[t.to] += x }
+    }
+    sums
+}
+
+fn faded(f: Fade, at: f64) -> f64 {
+    let wide = if f.high>=127.0 { 126.0-f.low } else { f.high-f.low }
+    if !f.out {
+        if at<f.low { return 0.0 }
+        if wide<=0.0 || at>=f.high { return 1.0 }
+        return ((at-f.low)/wide).clamp(0.0,1.0).sqrt()
+    }
+    if wide<=0.0 || at<=f.low { return 1.0 }
+    (1.0-(at-f.low)/wide).max(0.0).sqrt()
+}
+// Strength is the square of the velocity, or the curve the map draws, as far as amp_veltrack lets it count.
+fn strength(v: MapVoice, velocity: f64) -> f64 {
+    let hit = velocity/127.0
+    let force = hit*hit
+    for k in 1..v.touch.len() {
+        let a = v.touch[k-1]; let b = v.touch[k]
+        if velocity>=a[0] && velocity<=b[0] { force = a[1]+(b[1]-a[1])*(velocity-a[0])/(b[0]-a[0]) }
+    }
+    let less = (v.tracking/100.0).abs()*(1.0-force)
+    let gain = if v.tracking<0.0 { less } else { 1.0-less }
+    for f in v.fades { if f.cc==131 { gain *= faded(f,velocity) } }
+    gain
+}
+fn level_of(bank: Bank, v: MapVoice, sums: [f64], knobs: [f64]) -> f64 {
+    let gain = v.amplitude/100.0*sums[AMPLITUDE]*bank.loud
+    for f in v.fades { if f.cc!=131 { gain *= faded(f,knobs[f.cc]) } }
+    gain
+}
+fn loudness_of(bank: Bank, v: MapVoice, velocity: f64, knobs: [f64]) -> f64 {
+    let sums = settle(bank,v,knobs)
+    strength(v,velocity)*level_of(bank,v,sums,knobs)*db(v.volume+sums[VOLUME])
+}
+
+// An envelope on its way, one frame after another.
+struct Run {
+    stage: u64 = 0, level: f64 = 0.0, from: f64 = 0.0, gone: f64 = 0.0, last: f64 = 0.0, slide: f64 = 0.0
+    wait: f64 = 0.0, hold: f64 = 0.0, rise: f64 = 1.0, decay: f64 = 0.0, low: f64 = 1.0, release: f64 = 0.0
+    times: [f64;3] = [1.0,1.0,1.0], shape: [f64;3] = [0.0,0.0,0.0], shaped: [bool;3] = [false,false,false]
+}
+fn falling(t: f64) -> f64 { if t<=0.0 { 0.0 } else { (-FALL/(t.max(0.006)*RATE)).exp() } }
+fn Run.set(mut e: Run, g: Envelope, sums: [f64], at: u64) {
+    let now = [0.0f64;7]
+    for i in 0u64..7 { now[i] = g.base[i]+sums[at+i] }
+    e.rise = if now[2]<=0.0 { 1.0 } else { 1.0/(now[2]*RATE) }
+    e.decay = falling(now[4]); e.release = falling(now[6])
+    e.times = [(now[2]*RATE).max(1.0),(now[4]*RATE).max(1.0),(now[6]*RATE).max(1.0)]
+    if e.stage<2 { e.hold = (now[3]*RATE).max(0.0).floor() }
+    e.low = (now[5]/100.0).clamp(0.0,1.0)
+}
+fn begin_run(g: Envelope, sums: [f64], at: u64) -> Run {
+    let e = Run { shape:g.shape,shaped:g.shaped,wait:((g.base[0]+sums[at])*RATE).max(0.0).floor(),level:((g.base[1]+sums[at+1])/100.0).clamp(0.0,1.0) }
+    e.set(g,sums,at)
+    e
+}
+// How far a shaped stage has come.
+fn shaped(shape: f64, x: f64) -> f64 { if shape==0.0 { x } else { ((shape*x).exp()-1.0)/(shape.exp()-1.0) } }
+fn Run.let_go(mut e: Run) {
+    if e.stage>=7 { return }
+    if e.stage==0 && e.wait>0.0 { e.stage = 7; e.level = 0.0; return }
+    e.stage = 5; e.from = e.level; e.last = e.level; e.gone = 0.0
+}
+fn Run.next(mut e: Run) -> f64 {
+    if e.stage==4 && e.low>0.0032 {
+        if e.level>e.low { e.level += e.slide }
+        return e.level
+    }
+    if e.stage==0 {
+        if e.wait>0.0 { e.wait -= 1.0; return e.level }
+        e.stage = 1; e.from = e.level; e.gone = 0.0
+    }
+    if e.stage==1 {
+        if e.shaped[0] {
+            e.gone += 1.0
+            if e.gone>=e.times[0] { e.level = 1.0; e.stage = 2; return 1.0 }
+            e.level = e.from+(1.0-e.from)*shaped(e.shape[0],e.gone/e.times[0])
+            return e.level
+        }
+        e.level += e.rise
+        if e.level<1.0 { return e.level }
+        e.level = 1.0; e.stage = 2
+    }
+    if e.stage==2 {
+        if e.hold>0.0 { e.hold -= 1.0; return e.level }
+        e.stage = 3; e.from = e.level; e.gone = 0.0
+    }
+    if e.stage==3 {
+        let bottom = e.low+0.001
+        if e.shaped[1] {
+            e.gone += 1.0; bottom = e.low
+            e.level = if e.gone>=e.times[1] { 0.0 } else { e.from*(1.0-shaped(e.shape[1],e.gone/e.times[1])) }
+        } else { e.level *= e.decay }
+        if e.level>bottom { return e.level }
+        e.stage = 4; e.level = e.level.max(e.low); e.slide = (e.low-e.level)/(RATE*SETTLING)
+        if e.low>0.0032 { return e.level }
+    }
+    // Nothing is left to hold, so it goes out by itself.
+    if e.stage==4 { e.stage = 5; e.from = e.level; e.last = e.level; e.gone = 0.0 }
+    if e.stage==5 {
+        if e.shaped[2] {
+            e.gone += 1.0
+            e.level = if e.gone>=e.times[2] { 0.0 } else { e.from*(1.0-shaped(e.shape[2],e.gone/e.times[2])) }
+        } else { e.level *= e.release }
+        if e.level>SILENCE { e.last = e.level; return e.level }
+        if e.release==0.0 && !e.shaped[2] { e.stage = 7; e.level = 0.0; return 0.0 }
+        e.level = e.last; e.slide = -e.last.max(SILENCE)/(RATE*SETTLING); e.stage = 6
+    }
+    if e.stage==6 {
+        e.level += e.slide
+        if e.level>0.0 { return e.level }
+        e.level = 0.0; e.stage = 7
+    }
+    0.0
+}
+
+// A free envelope goes from level to level, and waits at one of them until the key goes up.
+struct Walk { stage: u64 = 0, from: f64 = 0.0, gone: f64 = 0.0, level: f64 = 0.0, released: bool = false, over: bool = false }
+fn Walk.forward(mut w: Walk, e: Path, sums: [f64], by: f64) -> f64 {
+    if w.over { return 0.0 }
+    w.gone += by
+    loop {
+        if w.released && w.stage<=e.hold { w.from = w.level; w.gone = 0.0; w.stage += 1; continue }
+        if w.stage>=e.times.len() { w.over = true; return 0.0 }
+        let time = (e.times[w.stage]+sums[e.places[w.stage][0]])*RATE
+        let to = e.levels[w.stage]+sums[e.places[w.stage][1]]
+        let waits = w.stage==e.hold
+        if w.gone<time || waits {
+            w.level = if time<=0.0 { to } else { w.from+(to-w.from)*(w.gone/time).min(1.0) }
+            return w.level
+        }
+        w.from = to; w.level = to; w.gone -= time.max(0.0); w.stage += 1
+    }
+}
+
+struct Swing { at: f64 = 0.0, wait: f64 = 0.0, fade: f64 = 0.0, come: f64 = 1.0 }
+fn swing_of(w: Wave, sums: [f64]) -> Swing {
+    let fade = w.fade+sums[w.places[3]]
+    Swing { wait:((w.delay+sums[w.places[2]])*RATE).max(0.0).ceil(),fade,come:if fade>0.0 { 0.0 } else { 1.0 } }
+}
+fn Swing.forward(mut s: Swing, w: Wave, sums: [f64], by: f64) {
+    let on = by
+    if s.wait>0.0 { let skip = s.wait.min(on); s.wait -= skip; on -= skip }
+    s.at += on*(w.freq+sums[w.places[0]])/RATE
+    s.at -= s.at.floor()
+    if s.come<1.0 { s.come = (s.come+on/(s.fade*RATE)).min(1.0) }
+}
+fn Swing.value(s: Swing, w: Wave, sums: [f64]) -> f64 {
+    if s.wait>0.0 { return 0.0 }
+    let x = s.at+w.phase+sums[w.places[1]]
+    x -= x.floor()
+    let y = match w.shape {
+        1 => -4.0*(2.0*x-1.0)*(1.0-(2.0*x-1.0).abs()),
+        2 => if x<0.75 { 1.0 } else { 0.0 },
+        3 => if x<0.5 { 1.0 } else { 0.0 },
+        4 => if x<0.25 { 1.0 } else { 0.0 },
+        5 => if x<0.125 { 1.0 } else { 0.0 },
+        6 => 2.0*x-1.0,
+        7 => 1.0-2.0*x,
+        _ => if x<0.25 { 4.0*x } else if x>0.75 { 4.0*x-4.0 } else { 2.0-4.0*x }
+    }
+    y*s.come
+}
+
+fn sinh(x: f64) -> f64 { (x.exp()-(-x).exp())/2.0 }
+// The five numbers of a filter of one or two poles: b0, b1, b2, a1 and a2.
+fn sieve(kind: str, cutoff: f64, resonance: f64) -> [f64;5] {
+    let f = cutoff.max(1.0).min(RATE*0.39)
+    if kind=="lpf_1p" || kind=="hpf_1p" {
+        let p = (1.0-2.0*f/RATE)*(1.0-2.0*f/RATE)
+        return if kind=="lpf_1p" { [1.0-p,0.0,0.0,-p,0.0] } else { [p,-p,0.0,-p,0.0] }
+    }
+    let w = 2.0*std.f64.PI*f/RATE
+    let (s,c) = (w.sin(),w.cos())
+    let width = std.f64.sqrt(2.0)/db(resonance.clamp(-60.0,60.0)).max(db(0.5))
+    let q = 1.0/(2.0*sinh(0.5*std.f64.ln(2.0)*width*w/s))
+    let alpha = s/(2.0*q.max(0.001))
+    let a0 = 1.0+alpha
+    if kind=="hpf_2p" { return [(1.0+c)/2.0/a0,(-1.0-c)/a0,(1.0+c)/2.0/a0,-2.0*c/a0,(1.0-alpha)/a0] }
+    if kind=="bpf_2p" { return [alpha/a0,0.0,-alpha/a0,-2.0*c/a0,(1.0-alpha)/a0] }
+    if kind=="brf_2p" { return [1.0/a0,-2.0*c/a0,1.0/a0,-2.0*c/a0,(1.0-alpha)/a0] }
+    [(1.0-c)/2.0/a0,(1.0-c)/a0,(1.0-c)/2.0/a0,-2.0*c/a0,(1.0-alpha)/a0]
+}
+fn bell(freq: f64, width: f64, gain: f64) -> [f64;5] {
+    let w = 2.0*std.f64.PI*freq.max(1.0).min(RATE*0.39)/RATE
+    let (s,c) = (w.sin(),w.cos())
+    let alpha = s*sinh(0.5*std.f64.ln(2.0)*width.clamp(0.01,12.0)*w/s)
+    let a = std.f64.pow(10.0,gain.clamp(-120.0,60.0)/40.0)
+    let a0 = 1.0+alpha/a
+    [(1.0+alpha*a)/a0,-2.0*c/a0,(1.0-alpha*a)/a0,-2.0*c/a0,(1.0-alpha/a)/a0]
+}
+struct Pole { now: [f64;5], z: [f64;4] = [0.0,0.0,0.0,0.0], going: bool = false }
+fn Pole.pass(mut p: Pole, mut x: [f64], to: [f64;5]) {
+    if !p.going { p.now = to; p.going = true }
+    let (b0,b1,b2,a1,a2) = (p.now[0],p.now[1],p.now[2],p.now[3],p.now[4])
+    let n = (x.len()/2).to_f64()
+    let d = [0.0f64;5]
+    for i in 0..5 { d[i] = (to[i]-p.now[i])/n }
+    let moves = d[0]!=0.0 || d[1]!=0.0 || d[3]!=0.0 || d[4]!=0.0
+    let (p0,q0,p1,q1) = (p.z[0],p.z[1],p.z[2],p.z[3])
+    for i in 0..x.len()/2 {
+        if moves { b0 += d[0]; b1 += d[1]; b2 += d[2]; a1 += d[3]; a2 += d[4] }
+        let l = x[2*i]; let r = x[2*i+1]
+        let yl = b0*l+p0; let yr = b0*r+p1
+        p0 = b1*l-a1*yl+q0; q0 = b2*l-a2*yl
+        p1 = b1*r-a1*yr+q1; q1 = b2*r-a2*yr
+        x[2*i] = yl; x[2*i+1] = yr
+    }
+    p.z = [p0,q0,p1,q1]; p.now = to
+}
+
+// A windowed sinc, 512 steps from one zero to the next, for reading between samples.
+const ZEROS: u64 = 16
+fn sinc_taps() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for k in 0..ZEROS*512+2 {
+        let x = k.to_f64()/512.0; let edge = (x/ZEROS.to_f64()).min(1.0)
+        let window = i0(9.0*(1.0-edge*edge).sqrt())/i0(9.0)
+        out.push((if k==0 { 1.0 } else { (std.f64.PI*x).sin()/(std.f64.PI*x)*window }).to_f32())
+    }
+    out
+}
+// The same for one speed, as rows of weights: one row for each 256th between two samples.
+struct Lens { rows: Vec<f32>, side: u64 }
+const ROWS: u64 = 256
+fn lens(taps: [f32], step: f64) -> Lens {
+    let cut = 0.96*(1.0/step).min(1.0)
+    let side = (ZEROS.to_f64()/cut).ceil().to_u64()+1
+    let rows = Vec.filled((ROWS+1)*2*side,0.0f32)
+    for r in 0..ROWS+1 {
+        for k in 0..2*side {
+            let away = ((k.to_f64()-side.to_f64()+1.0)-r.to_f64()/ROWS.to_f64()).abs()*cut*512.0
+            let n = away.to_u64()
+            if n+1<taps.len() { rows[r*2*side+k] = (taps[n]+(taps[n+1]-taps[n])*(away-n.to_f64()).to_f32())*cut.to_f32() }
+        }
+    }
+    Lens { rows:move rows,side }
+}
+// One frame at a place between samples. Past the end of a loop the recording goes on from its start.
+fn between(x: [f32], lens: Lens, at: f64, loop_start: i64, loop_end: i64) -> [f32;2] {
+    let first = at.floor(); let wide = 2*lens.side
+    let part = (at-first)*ROWS.to_f64()
+    let r = part.to_u64(); let t = (part-r.to_f64()).to_f32()
+    let a = lens.rows[r*wide..(r+1)*wide]; let b = lens.rows[(r+1)*wide..(r+2)*wide]
+    let from = first.to_i64()-lens.side.to_i64()+1
+    let count = (x.len()/2).to_i64()
+    let left = 0.0f32; let right = 0.0f32
+    let loops = loop_end>loop_start
+    if from>=0 && from+wide.to_i64()<=(if loops { std.num.min(loop_end,count) } else { count }) {
+        let z = x[2*from.to_u64()..2*(from.to_u64()+wide)]
+        for k in 0..wide {
+            let w = a[k]+(b[k]-a[k])*t
+            left += z[2*k]*w; right += z[2*k+1]*w
+        }
+        return [left,right]
+    }
+    for k in 0..wide {
+        let j = from+k.to_i64()
+        if loops && j>=loop_end { j = loop_start+(j-loop_end)%(loop_end-loop_start) }
+        if j<0 || j>=count { continue }
+        let w = a[k]+(b[k]-a[k])*t
+        left += x[2*j.to_u64()]*w; right += x[2*j.to_u64()+1]*w
+    }
+    [left,right]
+}
+
+// What a recording says about itself: whether it has one channel, and the loop marked in it.
+// WAV files have both in chunks, and FLAC files carry the same chunk along.
+struct Marks { mono: bool = false, start: f64 = 0.0, end: f64 = -1.0 }
+fn big(b: [u8], i: u64) -> u64 { b[i].to_u64()*65536+b[i+1].to_u64()*256+b[i+2].to_u64() }
+fn chunk(data: [u8], name: str, at: u64, size: u64, mut m: Marks) {
+    if at+size>data.len() { return }
+    if name=="fmt " && size>=16 { m.mono = two(data,at+2)==1 }
+    if name=="smpl" && size>=60 && four(data,at+28)>0 { m.start = four(data,at+44).to_f64(); m.end = four(data,at+48).to_f64() }
+}
+fn letters(data: [u8], at: u64) -> str { std.text.from_utf8_lossy(data[at..at+4]) }
+fn marks(data: [u8]) -> Marks {
+    let m = Marks {}
+    if data.len()<44 { return m }
+    if letters(data,0)=="fLaC" {
+        let at = 4u64
+        loop {
+            if at+4>data.len() { return m }
+            let size = big(data,at+1); let kind = data[at].to_u64()%128
+            if at+4+size>data.len() { return m }
+            if kind==0 && size>=18 { m.mono = (data[at+4+12].to_u64()/2)%8==0 }
+            if kind==2 && size>=12 && letters(data,at+4)=="riff" { chunk(data,letters(data,at+8),at+16,four(data,at+12),mut m) }
+            if data[at]>=128 { return m }
+            at += 4+size
+        }
+    }
+    let at = 12u64
+    while at+8<=data.len() {
+        let size = four(data,at+4)
+        chunk(data,letters(data,at),at+8,size,mut m)
+        at += 8+size+size%2
+    }
+    m
+}
+
+// Recordings for this player keep their own rate, so that loops stay where the map puts them.
+fn as_recorded(file: str) -> str { "$file as recorded" }
+
+// Some maps ask for a sound by name instead of a recording. A silence is there to stop other voices.
+const SILENT: str = "*silence"
+fn made_name(sample: str, center: i64) -> str {
+    let name = std.text.ascii_lower_str(sample)
+    if name=="*sine" { "*sine $center" } else if name==SILENT || name=="*noise" { name } else { "" }
+}
+fn made(name: str) -> Recording {
+    if name=="*noise" {
+        let rng = Noise.seed([5u32])
+        let pcm: Vec<f32> = []
+        for i in 0u64..480000 { let x = (rng.uniform()*2.0-1.0).to_f32(); pcm.push(x); pcm.push(x) }
+        return Recording { pcm:move pcm,rate:48000,marks:Marks {} }
+    }
+    // Ten turns of a sine, a hundred frames each, at the speed that gives the key its pitch.
+    let center = std.num.parse_f64(name[6..]) ?? 60.0
+    let pcm: Vec<f32> = []
+    for i in 0u64..1000 {
+        let x = (2.0*std.f64.PI*i.to_f64()/100.0).sin().to_f32()
+        pcm.push(x); pcm.push(x)
+    }
+    Recording { pcm:move pcm,rate:(44000.0*std.f64.exp2((center-69.0)/12.0)).round_ties_even().to_u64(),marks:Marks {} }
+}
+
+// Where a voice loops in its recording: the map says so, or the recording does.
+fn loop_in(v: MapVoice, sound: Recording) -> [f64;2] {
+    let marked = sound.marks.end>sound.marks.start
+    let mode = if v.mode=="" && marked { "loop_continuous" } else { v.mode }
+    if mode!="loop_continuous" && mode!="loop_sustain" { return [0.0,-1.0] }
+    let last = ((sound.pcm.len()/2).to_f64()-1.0).min(v.last_frame)
+    let start = if v.start==0.0 && marked { sound.marks.start } else { v.start }
+    let end = if v.end<0.0 { if marked { sound.marks.end } else { last } } else { v.end }
+    [start,end.min(last)+1.0]
+}
+/// How long a voice can sound by itself, in seconds.
+fn lasting(bank: Bank, v: MapVoice, sound: Recording, note: [f64], dur: f64) -> f64 {
+    let loops = loop_in(v,sound)
+    let step = std.f64.exp2(((note[1]-v.center)*v.keytrack+v.cents)/1200.0)*sound.rate.to_f64()/RATE
+    let all = if loops[1]>loops[0] { 1.0e9 } else { ((sound.pcm.len()/2).to_f64()-v.offset).max(0.0)/step/RATE }
+    if v.mode=="one_shot" || v.trigger.starts_with("release") { return all }
+    let tail = v.amp.base[6]
+    for t in v.turns { if t.to==AMP_EG+6 { tail += t.by.abs() } }
+    all.min(dur+tail.max(0.03)+0.1)
+}
+// Longer than this after its note, nothing of a part is heard.
+fn longest_tail(lib: Library, bank: Bank, part: Part, answers: [Answer]) -> f64 {
+    let most = 5.0f64
+    for i in 0..answers.len() {
+        for cue in answers[i].cues {
+            let v = bank.voices[cue.voice]
+            if lib.sounds.get_view(as_recorded(v.file)) is .Some(sound) { most = most.max(lasting(bank,v,sound,part.notes[i],0.0)) }
+        }
+    }
+    most.min(60.0)
+}
+
+/// Adds one voice to y, which begins where the note does. Nobody hears what comes before `from`.
+fn add_voice(mut y: [f32], sound: Recording, bank: Bank, v: MapVoice, note: [f64], take: u64, seed: u32, move knobs: Vec<f64>, moves: [[f64;3]], at: f64, dur: f64, until: f64, times: f64, from: u64) {
+    let sums = settle(bank,v,knobs)
+    let wait = (v.delay+sums[DELAY]).max(0.0)
+    let begin = frames(at+wait)
+    let released = v.trigger.starts_with("release")
+    let holds = v.mode!="one_shot" && !released
+    // A key that goes up before the sound comes leaves nothing.
+    if holds && wait>dur { return }
+    let loops = loop_in(v,sound)
+    let count = (sound.pcm.len()/2).to_f64().min(v.last_frame+1.0)
+    let place = (v.offset+(chance(note,take,[seed,11])*(v.offset_chance+1.0)).floor()+sums[OFFSET]).max(0.0).round_ties_even()
+    if place>=count { return }
+    let cents = (note[1]-v.center)*v.keytrack+v.cents+chance(note,take,[seed,12])*v.pitch_chance
+    let base = std.f64.exp2(cents/1200.0)*sound.rate.to_f64()/RATE
+    let first = base*std.f64.exp2(sums[PITCH]/1200.0)
+    let glass = lens(bank.taps,first)
+    let hit = note[3]/127.0
+    let steady = strength(v,note[3])*times
+    let volume = v.volume+chance(note,take,[seed,13])*v.volume_chance-(if released { v.fading*dur } else { 0.0 })
+    let amp = begin_run(v.amp,sums,AMP_EG)
+    let (pitch_eg,filter_eg) = (begin_run(v.pitch_eg,sums,PITCH_EG),begin_run(v.filter_eg,sums,FILTER_EG))
+    let swings = [swing_of(w,sums) for w in v.waves]
+    let walks = [Walk {} for w in v.paths]
+    for i in 0..v.paths.len() { let _ = walks[i].forward(v.paths[i],sums,0.0) }
+    let poles = [Pole { now:[1.0,0.0,0.0,0.0,0.0] } for i in 0..v.sieves.len()+v.bands.len()]
+    let cutoffs = Vec.filled(v.sieves.len(),0.0f64)
+    for i in 0..v.sieves.len() {
+        let s = v.sieves[i]
+        cutoffs[i] = (s.cutoff*std.f64.exp2((s.track*(note[1]-s.center)+s.touch*hit+chance(note,take,[seed,14+i.to_u32()])*s.chance)/1200.0)).clamp(0.0,96000.0)
+    }
+    let stop = if holds { std.num.max(frames(at+dur),begin)-begin } else { std.u64.MAX }
+    let choke = if until<1.0e9 { std.num.max(frames(until),begin)-begin } else { std.u64.MAX }
+    let moved = 0u64
+    while moved<moves.len() && moves[moved][0]<=at { moved += 1 }
+    let warm = if poles.is_empty() { 0u64 } else { 9600u64 }
+    let skip = if from>begin+warm { from-begin-warm } else { 0u64 }
+    let looping = loops[1]>loops[0]
+    let here = place
+    let sides = [0.0f64;4]
+    let x = [0.0f64;64]
+    let t = 0u64
+    loop {
+        if 2*(begin+t)>=y.len() || amp.stage>=7 { break }
+        if !looping && here>=count { break }
+        // Go round the loop, but keep what came just before in reach.
+        let size = loops[1]-loops[0]; let round = loops[0]+glass.side.to_f64()+1.0
+        if looping && here>=round+size { here -= ((here-round)/size).floor()*size }
+        // A knob that the part turns while the note sounds.
+        let turned = false
+        while moved<moves.len() && moves[moved][0]*RATE<=(begin+t).to_f64() {
+            knobs[moves[moved][1].to_u64()] = moves[moved][2]
+            turned = true; moved += 1
+        }
+        if turned { sums = settle(bank,v,knobs); if v.amp.follows { amp.set(v.amp,sums,AMP_EG) } }
+        let now = [0.0f64;18]
+        for i in 0..TARGETS { now[i] = sums[i] }
+        for l in v.links {
+            let depth = l.by+l.touch*hit+sums[l.depth]
+            if depth==0.0 || l.to==AMPLITUDE { continue }
+            let value = 0.0f64
+            if l.from==FROM_PITCH_EG { value = pitch_eg.level }
+            else if l.from==FROM_FILTER_EG { value = filter_eg.level }
+            else if l.from>=FROM_PATH { for i in 0..v.paths.len() { if v.paths[i].number==l.from-FROM_PATH { value = walks[i].level } } }
+            else { for i in 0..v.waves.len() { if v.waves[i].number==l.from { value = swings[i].value(v.waves[i],sums) } } }
+            now[l.to] += depth*value
+        }
+        let step = base*std.f64.exp2(now[PITCH]/1200.0)
+        let heard = t+STEP>skip
+        if heard {
+            for i in 0..STEP {
+                let p = here+i.to_f64()*step
+                let s = if !looping && p>=count { [0.0f32,0.0f32] }
+                    else if step==1.0 && !looping && p==p.floor() { let j = p.to_u64(); [sound.pcm[2*j],sound.pcm[2*j+1]] }
+                    else { between(sound.pcm,glass,p,loops[0].to_i64(),loops[1].to_i64()) }
+                x[2*i] = s[0].to_f64(); x[2*i+1] = s[1].to_f64()
+            }
+            for i in 0..v.sieves.len() {
+                let s = v.sieves[i]
+                poles[i].pass(mut x,sieve(s.kind,(cutoffs[i]*std.f64.exp2(now[CUTOFF+i]/1200.0)).min(96000.0),s.resonance+now[RESONANCE+i]))
+            }
+            for i in 0..v.bands.len() {
+                let b = v.bands[i]; let gain = b.gain+now[EQ_GAIN+i]
+                if gain!=0.0 || poles[v.sieves.len()+i].going { poles[v.sieves.len()+i].pass(mut x,bell(b.freq+now[EQ_FREQ+i],b.width+now[EQ_WIDTH+i],gain)) }
+            }
+        }
+        // Left and right of the recording into left and right of the part.
+        let gain = steady*level_of(bank,v,sums,knobs)*db(volume+now[VOLUME])
+        let angle = ((v.pan+now[PAN]).clamp(-100.0,100.0)+100.0)*std.f64.PI/400.0
+        let (l,r) = (angle.cos()*std.f64.sqrt(2.0)*gain,angle.sin()*std.f64.sqrt(2.0)*gain)
+        let wide = if sound.marks.mono { 1.0 } else { ((v.width+now[WIDTH])/100.0+1.0)/2.0 }
+        let to = [l*wide,r*(1.0-wide),l*(1.0-wide),r*wide]
+        if t==0 { sides = to }
+        let d = [0.0f64;4]
+        for i in 0u64..4 { d[i] = (to[i]-sides[i])/STEP.to_f64() }
+        for i in 0..STEP {
+            if t+i==stop {
+                amp.let_go(); pitch_eg.let_go(); filter_eg.let_go()
+                for w in mut walks { w.released = true }
+            }
+            if t+i==choke {
+                if v.off_mode!="normal" { amp.release = falling(if v.off_mode=="time" { v.off_time } else { 0.006 }); amp.shaped[2] = false }
+                amp.let_go()
+            }
+            let level = amp.next()
+            pitch_eg.next(); filter_eg.next()
+            let j = 2*(begin+t+i)
+            if heard && j+1<y.len() {
+                let (a,b) = (x[2*i]*level,x[2*i+1]*level)
+                let q = i.to_f64()
+                y[j] += (a*(sides[0]+d[0]*q)+b*(sides[1]+d[1]*q)).to_f32()
+                y[j+1] += (a*(sides[2]+d[2]*q)+b*(sides[3]+d[3]*q)).to_f32()
+            }
+        }
+        sides = to
+        here += step*STEP.to_f64()
+        t += STEP
+        if looping && v.mode=="loop_sustain" && t>=stop {
+            // The key is up: the recording goes on past its loop.
+            if here>=loops[1] { here = loops[0]+(here-loops[1])%(loops[1]-loops[0]) }
+            looping = false; loops = [0.0,-1.0]
+        }
+        for i in 0..v.waves.len() { swings[i].forward(v.waves[i],sums,STEP.to_f64()) }
+        for i in 0..v.paths.len() { let _ = walks[i].forward(v.paths[i],sums,STEP.to_f64()) }
+    }
+}
+
+// The limiter that some drum kits have at their end. Loud strokes come out quieter, at once, and it lets
+// go within a few hundredths of a second. It sits behind a volume controller at 100, which takes 4.2 dB off.
+const BEFORE_LIMITER: f64 = 0.62
+const LIMITER_MEMORY: u64 = 4800
+fn limit(mut y: [f32], knobs: [f64]) {
+    let soft = knobs[4]>0.5
+    let edge = if soft { std.f64.pow(10.0,1.0-2.0*knobs[0]) } else { std.f64.pow(10.0,2.0*knobs[0]-2.0) }
+    let level = std.f64.pow(10.0,2.0*knobs[1]-1.0)
+    let down = std.f64.pow(10.0,-2.0*knobs[2]); let back = std.f64.pow(10.0,-2.0-3.0*knobs[3])
+    let gain = 1.0f64
+    for i in 0..y.len()/2 {
+        let (l,r) = (y[2*i].to_f64(),y[2*i+1].to_f64())
+        let loud = (l+r).abs()*BEFORE_LIMITER
+        if soft {
+            let to = 1.0/(1.0+edge*loud)
+            gain += (to-gain)*(if gain>to { down } else { back })
+        } else if 0.5*gain*loud>edge { gain -= down*(0.5*gain*loud-edge) } else { gain += back*(1.0-gain) }
+        y[2*i] = (l*gain*level).to_f32(); y[2*i+1] = (r*gain*level).to_f32()
+    }
+}
+
+// Controllers that a part turns, in seconds.
+fn knob_moves(p: Piece, part: Part) -> Vec<[f64;3]> { [[seconds(p,row[0]),row[1],row[2]] for row in part.cc if a_knob(row[1])] }
+
+// dur goes on while the pedal is down, and bare ends with the key.
+fn add_cues(mut y: [f32], lib: Library, bank: Bank, part: Part, note: [f64], answer: Answer, moves: [[f64;3]], on: f64, dur: f64, bare: f64, from: u64) {
+    let knobs = knobs_at(bank,part,note[0])
+    lean(mut knobs,note,answer,part.take)
+    // A release sounds once for every voice that still does when the key goes up.
+    let ringing = 0u64
+    for cue in answer.cues {
+        let v = bank.voices[cue.voice]
+        if v.trigger.starts_with("release") || cue.until-on<=dur { continue }
+        if lib.sounds.get_view(as_recorded(v.file)) is .Some(sound) { if lasting(bank,v,sound,note,1.0e9)>dur { ringing += 1 } }
+    }
+    let after = [[m[0]-on,m[1],m[2]] for m in moves if m[0]>on]
+    for cue in answer.cues {
+        let v = bank.voices[cue.voice]
+        let times = if v.trigger=="release" { ringing.to_f64() } else { 1.0 }
+        if times==0.0 { continue }
+        if lib.sounds.get_view(as_recorded(v.file)) is .Some(sound) {
+            add_voice(mut y,sound,bank,v,note,part.take,cue.voice.to_u32(),knobs.clone(),after,cue.at-on,if v.pedal==64 { dur } else { bare },cue.until-on,times,from)
+        }
+    }
+}
+
+test "an envelope rises, holds, falls to its sustain and goes out" {
+    let sums = Vec.filled(41,0.0f64)
+    let g = Envelope { base:[0.0,0.0,0.01,0.01,0.02,50.0,0.1],shape:[0.0,0.0,0.0],shaped:[false,false,false],follows:false }
+    let e = begin_run(g,sums,AMP_EG)
+    let y = [e.next() for i in 0u64..4800]
+    assert (y[239]-0.5).abs()<0.001 && y[700]==1.0 && y[1200]<1.0 && (y[4700]-0.5).abs()<0.001
+    e.let_go()
+    let z = [e.next() for i in 0u64..9600]
+    // A tenth of a second is 90 dB.
+    assert (z[2399]/y[4799]-std.f64.pow(10.0,-45.0/20.0)).abs()<0.001 && z[9500]==0.0
+}
+test "filters, LFOs and free envelopes do what their names say" {
+    let low = sieve("lpf_2p",1000.0,0.0); let high = sieve("hpf_2p",1000.0,0.0)
+    // What gets through at 0 Hz.
+    assert ((low[0]+low[1]+low[2])/(1.0+low[3]+low[4])-1.0).abs()<0.000001 && (high[0]+high[1]+high[2]).abs()<0.000001
+    let flat = bell(1000.0,1.0,0.0)
+    assert (flat[0]-1.0).abs()<0.000001 && (flat[1]-flat[3]).abs()<0.000001 && (flat[2]-flat[4]).abs()<0.000001
+    let sums = [0.0f64;8]
+    let w = Wave { number:1,shape:0,freq:10.0,phase:0.0,delay:0.0,fade:0.0,places:[0u64,1,2,3] }
+    let s = swing_of(w,sums)
+    s.forward(w,sums,RATE/40.0)
+    assert (s.value(w,sums)-1.0).abs()<0.000001
+    let glide = Path { number:6,hold:1,times:[0.0,0.1],levels:[-1.0,0.0],places:[[4u64,5],[6u64,7]] }
+    let k = Walk {}
+    assert k.forward(glide,sums,0.0)== -1.0 && (k.forward(glide,sums,RATE*0.05)+0.5).abs()<0.000001 && k.forward(glide,sums,RATE)==0.0
+}
+test "a limiter lets soft sounds through and holds loud ones" {
+    // Threshold at -20 dB, level at 0 dB, an attack of one frame, and a hard knee.
+    let knobs = [0.5f64,0.5,0.0,0.0,0.0]
+    let soft = Vec.filled(9600,0.05f32); let loud = Vec.filled(9600,0.8f32)
+    limit(mut soft,knobs); limit(mut loud,knobs)
+    assert (soft[9000]-0.05f32).abs()<0.0001f32 && loud[0]>0.3f32 && loud[9000]<0.3f32 && loud[9000]>0.1f32
+}

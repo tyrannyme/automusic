@@ -6,7 +6,7 @@ pub struct Sound {
     pub name: str, pub title: str, pub about: str, pub extra: bool
     pub caution: str = "", wrong: bool = false, silent: bool = false
     bytes: u64 = 0, files: Vec<Bundle> = []
-    names: Vec<str> = [], tags: Vec<str> = [], rest: Vec<str> = []
+    names: Vec<str> = [], home: Vec<str> = [], tags: Vec<str> = [], rest: Vec<str> = []
 }
 pub struct Finder { pub rows: Vec<Sound> }
 
@@ -41,8 +41,11 @@ fn alike() -> Vec<str> { [
     "mbira: kalimba",
     "guitar guitars: guitar guitars",
     "bass basses: bass",
+    "section sections ensemble ensembles orchestra orchestral: section ensemble orchestra",
     "trap hiphop: hip+hop 808 trap"
 ] }
+
+const GROUP: [str;7] = ["section","sections","ensemble","ensembles","orchestra","orchestral","solo"]
 
 fn terms(text: str) -> Vec<str> {
     let plain = std.text.ascii_lower_str(text)
@@ -59,8 +62,16 @@ fn terms(text: str) -> Vec<str> {
     words
 }
 
-fn Sound.ready(mut s: Sound, family: str, tags: [str]) {
-    s.names = terms(s.name); s.names.append_move(terms(s.title))
+// The name of a collection says little about the one instrument of it that plays: the sitar-and-strings
+// play trembling strings. What the instrument itself is called counts more.
+fn Sound.ready(mut s: Sound, family: str, tags: [str], collection: bool = false) {
+    if collection {
+        s.home = terms(s.name); s.home.append_move(terms(s.title))
+    } else {
+        let name = std.text.splitn(s.name,"/",2); let title = std.text.split(s.title," · ")
+        if name.len()==2 { s.home = terms(name[0]); s.home.append_move(terms(title[0])) }
+        s.names = terms(name[name.len()-1]); s.names.append_move(terms(title[title.len()-1]))
+    }
     s.tags = terms(family)
     for tag in tags { s.tags.append_move(terms(tag)) }
     s.rest = terms(s.about)
@@ -75,10 +86,13 @@ fn finder(c: Catalog) -> Finder needs { std.sys.Fs,std.sys.Env,std.sys.Process }
     try {
         let release = std.json.decode<Release>(library_page("release.json")?)?
         for row in std.json.decode<Vec<Origin>>(library_page("catalog.json")?)? {
-            if instrument_index(c,row.id) is .Some(_) { continue }
-            let s = Sound { name:row.id.clone(),title:row.title.clone(),about:row.notes.clone(),extra:true,caution:row.caution.clone(),wrong:row.wrong,silent:row.silent,files:release.packs.get(row.id)? }
-            for file in s.files { s.bytes += file.bytes }
-            s.ready(std.text.join(row.family," "),row.instruments); rows.push(move s)
+            let those = row.singles(); those.insert(0,row.clone())?
+            for one in those {
+                if instrument_index(c,one.name()) is .Some(_) { continue }
+                let s = Sound { name:one.name(),title:one.title.clone(),about:one.notes.clone(),extra:true,caution:one.caution.clone(),wrong:one.wrong,silent:one.silent,files:release.packs.get(row.id)? }
+                for file in s.files { s.bytes += file.bytes }
+                s.ready(std.text.join(one.family," "),one.instruments,!one.members.is_empty() && one.caution!=""); rows.push(move s)
+            }
         }
     } catch {
         Problem { message } => fail Problem { message:message.clone() },
@@ -107,7 +121,7 @@ fn Sound.fits(s: Sound, word: str) -> Option<u64> {
     if listed(s.names,word) { return .Some(0) }
     if listed(s.tags,word) { return .Some(1) }
     if word.len()<2 { return .None }
-    if begins(s.names,word) || begins(s.tags,word) { return .Some(2) }
+    if begins(s.names,word) || begins(s.tags,word) || begins(s.home,word) { return .Some(2) }
     if word.len()<3 { return .None }
     if listed(s.rest,word) || (word.len()>3 && begins(s.rest,word)) { return .Some(3) }
     if s.name.contains(word) { return .Some(4) }
@@ -128,10 +142,12 @@ fn Sound.answers(s: Sound, word: str, more: [Vec<str>]) -> Option<u64> {
     let best = s.fits(word)
     if best is .None && word.len()>3 && word.ends_with("s") && !word.ends_with("ss") { best = s.fits(word[..word.len()-1]) }
     if best is .Some(n) && n<3 { return best }
+    // What an instrument is called seldom says how many play.
+    let group = listed(GROUP,word)
     for parts in more {
         let worst = 5u64
         for part in parts {
-            if s.fits(part) is .Some(n) && n<3 { worst = std.num.max(worst,5+n) } else { worst = 99; break }
+            if s.fits(part) is .Some(n) && (n<3 || group) { worst = std.num.max(worst,5+n) } else { worst = 99; break }
         }
         if worst<(if best is .Some(n) { n } else { 99u64 }) { best = .Some(worst) }
     }
@@ -154,7 +170,18 @@ pub fn Finder.find(f: Finder, query: str) -> Vec<u64> {
         if fits { hits.push((total,i)) }
     }
     hits.sort_by { a,b => if a.0<b.0 { .Less } else if a.0>b.0 { .Greater } else { a.1.cmp(b.1) } }
-    [hit.1 for hit in hits]
+    if words.is_empty() { return [hit.1 for hit in hits] }
+    // A collection has up to 76 instruments. Each one shows its best match first, then its second, and so on.
+    let seen = Map.new<str,u64>()
+    let turns: Vec<(u64,u64,u64)> = []
+    for hit in hits {
+        let home = "${hit.0} ${std.text.splitn(f.rows[hit.1].name,"/",2)[0]}"
+        let turn = seen.get(home) ?? 0u64
+        seen.insert(home,turn+1)
+        turns.push((hit.0,turn,hit.1))
+    }
+    turns.sort_by { a,b => if a.0!=b.0 { a.0.cmp(b.0) } else if a.1!=b.1 { a.1.cmp(b.1) } else { a.2.cmp(b.2) } }
+    [row.2 for row in turns]
 }
 
 fn Sound.here(s: Sound) -> bool needs { std.sys.Fs,std.sys.Env } {
@@ -171,10 +198,13 @@ fn no_sound(f: Finder, name: str) -> Problem {
     if hits.is_empty() {
         // Nothing fits every word: the last one is often the instrument itself.
         let words = terms(name); words.reverse()
-        if words.len()>1 { for w in words { hits = f.find(w); if !hits.is_empty() { word = w; break } } }
+        if words.len()>1 { for w in words { if listed(GROUP,w) { continue }; hits = f.find(w); if !hits.is_empty() { word = w; break } } }
     }
     if hits.is_empty() {
-        if auto.command.nearest(name,[s.name.clone() for s in f.rows]) is .Some(near) { hits = f.find(near) }
+        if auto.command.nearest(name,[s.name.clone() for s in f.rows]) is .Some(near) {
+            let at = f.rows.find_index { s => s.name==near } ?? 0u64
+            return Problem { message:"Unknown instrument or pack '$name'. The closest name is $near: ${f.rows[at].about} If that isn't it, run list with one plain word, such as list percussion." }
+        }
     }
     if hits.is_empty() { return Problem { message:"Unknown instrument or pack '$name'. Run list with one plain word, such as list strings, or samples list for packs." } }
     let some = [f.rows[hits[i]].name.clone() for i in 0..std.num.min(hits.len(),5u64)]
@@ -183,7 +213,7 @@ fn no_sound(f: Finder, name: str) -> Problem {
     Problem { message:"Unknown instrument or pack '$name'. Try instruments ${first.name}: ${first.about} Matches: ${std.text.join(some,", ")}.$more" }
 }
 
-fn list_sounds(c: Catalog, words: str, limit: u64 = 10, offset: u64 = 0) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
+fn list_sounds(c: Catalog, words: str, limit: u64 = 20, offset: u64 = 0) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Problem } {
     let f = finder(c)?
     let hits = f.find(words)
     if hits.is_empty() { fail no_sound(f,words) }
@@ -201,6 +231,15 @@ fn list_sounds(c: Catalog, words: str, limit: u64 = 10, offset: u64 = 0) -> str 
         w.field_str("about",s.about)
         if s.caution!="" { w.field_str("caution",s.caution) }
         if s.extra { s.extras(mut w) }
+        else if instrument_index(c,s.name) is .Some(at) {
+            let bytes = 0u64; let all = true
+            for pack in c.packs {
+                if !listed(c.instruments[at].packs,pack.name) { continue }
+                bytes += pack.size
+                if !here("${sample_home()}/samples/${pack.file}",pack.size) { all = false }
+            }
+            if bytes>0 { w.field_str("download",download(bytes)); w.field_bool("here",all) }
+        }
         w.end_object()
     }
     w.end_array()

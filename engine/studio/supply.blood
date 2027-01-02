@@ -25,7 +25,7 @@ pub fn waiting(p: Piece,packs: [Pack]) -> Vec<str> needs { std.sys.Fs,std.sys.En
     for part in p.parts {
         let inst = c.instruments[require_instrument(c,part.instrument)?]
         let name = display_instrument(part.instrument)
-        for row in c.origins { if row.id==part.instrument { name = row.title.clone() } }
+        for row in c.origins { if row.name()==part.instrument { name = row.title.clone() } }
         for pack in packs { if listed(inst.packs,pack.name) && !listed(names,name) { names.push(name.clone()) } }
     }
     for pack in packs {

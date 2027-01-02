@@ -9,7 +9,7 @@ pub struct Pack {
 const RECORDINGS: str = "https://github.com/tyrannyme/automusic-recordings/releases/download"
 const EXTRAS: str = "https://github.com/tyrannyme/instruments/releases/download"
 @derive(std.Json)
-struct Config { ids: Vec<str> }
+struct Config { ids: Vec<str>, members: Vec<str> = [] }
 @derive(std.Json)
 struct Origin {
     id: str, title: str, creator: str = "", license: str, family: Vec<str>, notes: str, instruments: Vec<str> = []
@@ -23,7 +23,31 @@ struct Origin {
     silent: bool = false
     @std.Json(rename:"localMaps")
     local: Map<str,str> = Map.new<str,str>()
+    // The instruments of a collection that have a name of their own, such as war-tuba/solo.
+    members: Vec<Member> = []
+    // One of them, once a piece asks for it. Empty for a plain name.
+    part: str = ""
+    // The map that voices.blood follows. Without one, the older player in sfz.blood takes the first map it finds.
+    map: str = ""
 }
+@derive(std.Json)
+struct Member { id: str, title: str, notes: str, map: str, family: Vec<str> = [], instruments: Vec<str> = [], keys: Vec<Vec<u64>> = [] }
+fn Origin.name(o: Origin) -> str { if o.part=="" { o.id.clone() } else { "${o.id}/${o.part}" } }
+// The instruments of a collection, each as the row it would have by itself.
+fn Origin.singles(o: Origin) -> Vec<Origin> {
+    let rows: Vec<Origin> = []
+    for m in o.members {
+        let row = o.clone()
+        row.members = []; row.part = m.id.clone(); row.map = m.map.clone()
+        row.title = m.title.clone(); row.notes = m.notes.clone(); row.instruments = m.instruments.clone(); row.keys = m.keys.clone()
+        if !m.family.is_empty() { row.family = m.family.clone() }
+        row.caution = ""; row.wrong = false; row.silent = false
+        rows.push(move row)
+    }
+    rows
+}
+@derive(std.Json)
+struct Panel { switches: Vec<u64> = [], controls: Vec<Control> = [], recorded: Vec<u64> = [] }
 @derive(std.Json)
 struct Bundle { name: str, bytes: u64, sha256: str }
 @derive(std.Json)
@@ -60,26 +84,32 @@ fn expand(mut c: Catalog, names: [str]) needs { std.sys.Fs,std.sys.Env,std.sys.P
     if wanted.is_empty() { return }
     try {
         let cfg = std.json.decode<Config>(read_text("${data_path()?}/library.json")?)?
-        for name in wanted {
-            if !listed(cfg.ids,name) { fail no_sound(finder(c)?,name) }
-        }
         let rows = std.json.decode<Vec<Origin>>(library_page("catalog.json")?)?
+        for row in rows.clone() { rows.append_move(row.singles()) }
+        for name in wanted {
+            let known = for row in rows { if row.name()==name { break listed(cfg.ids,row.id) } } else { false }
+            if !known { fail no_sound(finder(c)?,name) }
+        }
         let release = std.json.decode<Release>(library_page("release.json")?)?
+        let panels = Map.new<str,Panel>()
+        if (rows.any { row => row.map!="" && listed(wanted,row.name()) }) { panels = std.json.decode<Map<str,Panel>>(library_page("controls.json")?)? }
         for key in wanted {
             for row in rows {
-                if row.id!=key { continue }
-                let bundles = release.packs.get(key)?
+                if row.name()!=key { continue }
+                let panel = panels.get(key) ?? Panel { switches:[],controls:[] }
+                let bundles = release.packs.get(row.id)?
                 let packs: Vec<str> = []
                 for i in 0..bundles.len() {
                     let item = bundles[i]
-                    let name = "library-$key-${i+1}"
-                    c.packs.push(Pack { name:name.clone(),about:row.title.clone(),file:item.name.clone(),
+                    let name = "library-${row.id}-${i+1}"
+                    let there = for pack in c.packs { if pack.name==name { break true } } else { false }
+                    if !there { c.packs.push(Pack { name:name.clone(),about:row.title.clone(),file:item.name.clone(),
                         size:item.bytes,sha256:item.sha256.clone(),licence:row.license.clone(),credits:if row.creator=="" { row.title.clone() } else { "${row.title}: ${row.creator}" },
-                        url:"$EXTRAS/${release.tag}/${item.name}" })
+                        url:"$EXTRAS/${release.tag}/${item.name}" }) }
                     packs.push(move name)
                 }
                 c.instruments.push(Instrument { name:key.clone(),family:row.family[0].clone(),about:row.notes.clone(),
-                    bounds:if row.keys.is_empty() { [0,127] } else { [row.keys[0][0],row.keys[row.keys.len()-1][1]] },keys:row.keys.clone(),program:1,packs:move packs,hits:Map.new<str,str>(),options:[],drum:false,monophonic:false,takes:2,caution:row.caution.clone(),silent:row.silent })
+                    bounds:if row.keys.is_empty() { [0,127] } else { [row.keys[0][0],row.keys[row.keys.len()-1][1]] },keys:row.keys.clone(),program:1,packs:move packs,hits:Map.new<str,str>(),options:if row.map=="" { [] } else { ["take"] },drum:false,monophonic:false,takes:if row.map=="" { 2 } else { 16 },caution:row.caution.clone(),silent:row.silent,switches:panel.switches.clone(),controls:panel.controls.clone(),recorded:panel.recorded.clone() })
                 c.origins.push(row.clone())
                 break
             }
@@ -136,7 +166,7 @@ fn samples(mut c: Catalog, args: [str]) -> str needs { std.sys.Fs,std.sys.Env,st
         for key in args[1..] {
             let found = false
             for origin in c.origins {
-                if origin.id==key {
+                if origin.name()==key {
                     for name in c.instruments[require_instrument(c,key)?].packs { names.push(name.clone()) }
                     found = true
                 }

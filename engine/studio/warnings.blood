@@ -34,6 +34,12 @@ fn require_instrument(c: Catalog, name: str) -> u64 fails { Problem } {
     instrument_index(c,name) ?? fail Problem { message:"Unknown instrument '$name'. Run list $name." }
 }
 
+// Where a beat is, the way a song writes it: .bar(12).at(2.5)
+fn place_text(p: Piece, beat: f64) -> str {
+    let b = rounded(beat,2)
+    "at bar ${bar_at(p,b)}, offset ${display(rounded(b-bar_start(p,bar_at(p,b)),2))}"
+}
+
 fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
     let w: Vec<str> = []
     let rock = p.mix=="rock"
@@ -49,7 +55,7 @@ fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
         let who = "Part ${j+1} ($title)"
         let order = note_order(part)
         if inst.caution!="" { w.push("$who uses $name. ${inst.caution}") }
-        let ends = [0.0f64;128]
+        let ends = [0.0f64;128]; let again: Vec<str> = []
         if inst.monophonic {
             for k in 1..order.len() {
                 if part.notes[order[k]][0]==part.notes[order[k-1]][0] {
@@ -62,19 +68,29 @@ fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
             let note = part.notes[i]
             let b = note[0]
             let key = note[1].to_u64()
-            if inst.bounds.len()==2 {
+            if inst.bounds.len()==2 && !inst.switches.contains(key) {
                 let lo = inst.bounds[0]
                 let hi = inst.bounds[1]
                 if inst.hits.len()>0 {
-                    if !inst.hits.contains("$key") { w.push("$who at beat ${display(b)}: $name has no sound on $key.") }
+                    if !inst.hits.contains("$key") { w.push("$who ${place_text(p,b)}: $name has no sound on $key.") }
                 } else if key<lo || key>hi {
-                    w.push("$who at beat ${display(b)}: ${pitch_name(key)} is outside the $name, ${pitch_name(lo)} to ${pitch_name(hi)}.")
+                    w.push("$who ${place_text(p,b)}: ${pitch_name(key)} is outside the $name, ${pitch_name(lo)} to ${pitch_name(hi)}.")
                 } else if inst.keys.len()>1 && (inst.keys.find_index { k => key>=k[0] && key<=k[1] }) is .None {
-                    w.push("$who at beat ${display(b)}: $name has no sound on ${pitch_name(key)}. See instruments $name.")
+                    w.push("$who ${place_text(p,b)}: $name has no sound on ${pitch_name(key)}. See instruments $name.")
                 }
             }
-            if ends[key]>b+0.002 { w.push("$who at beat ${display(b)}: ${pitch_name(key)} starts while it is still sounding.") }
+            // Small variations in timing move repeated notes into each other. That's no mistake.
+            if ends[key]>b+0.002 && seconds(p,ends[key])-seconds(p,b)>0.04 {
+                again.push("${place_text(p,b)}: ${pitch_name(key)}")
+            }
             ends[key] = b+note[2]
+        }
+        let fine = "Both ring together, which is natural for plucked and struck sounds. For held ones, end the first note earlier."
+        if again.len()==1 { w.push("$who ${again[0]} starts while it is still sounding. $fine") }
+        if again.len()>1 {
+            let shown = [again[i].clone() for i in 0..std.num.min(again.len(),8u64)]
+            let more = if again.len()>8 { ", and ${again.len()-8} more" } else { "" }
+            w.push("$who: ${again.len()} notes start while the same pitch is still sounding, ${std.text.join(shown,", ")}$more. $fine")
         }
         if !part.bend.is_empty() { w.push("$who has pitch bends. They are kept for MIDI, and the render does not play them.") }
         let ignored: Vec<str> = []
@@ -82,6 +98,7 @@ fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
         for e in part.cc { played[e[1].to_u64()] = true }
         for k in 0u64..128 {
             if physical(name) && (k==1 || k==74) { continue }
+            if (inst.controls.any { c => c.cc==k }) { continue }
             if played[k] && k!=7 && k!=11 && k!=64 { ignored.push("$k") }
         }
         if !ignored.is_empty() { w.push("$who has controllers the render does not play: ${std.text.join(ignored,", ")}.") }
@@ -110,5 +127,6 @@ fn warnings(p: Piece, c: Catalog) -> Vec<str> fails { Problem } {
 fn show_warnings(mut w: std.json.Writer, rows: [str]) {
     w.key("warnings"); w.begin_array()
     for i in 0..std.num.min(rows.len(),24u64) { w.str(rows[i]) }
+    if rows.len()>24 { w.str("There are ${rows.len()-24} more. Repair these and check again.") }
     w.end_array()
 }

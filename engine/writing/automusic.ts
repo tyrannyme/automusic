@@ -31,10 +31,11 @@ type Track = {
   ride?: number[][];
   [key: string]: unknown;
 };
-type Position = { line: number; bar: number; offset: number; row: number };
+type Position = { line: number; bar: number; offset: number; row: number; calls?: number[] };
 
-function line() {
-  return Number(/main\.ts:(\d+)/.exec(new Error().stack ?? "")?.[1] ?? 0);
+// The line that writes the note, and the lines that led there when it's inside a function.
+function lines() {
+  return [...(new Error().stack ?? "").matchAll(/main\.ts:(\d+)/g)].map((m) => Number(m[1]));
 }
 function wrong(message: string): never {
   throw new Error(message);
@@ -91,6 +92,8 @@ export function song(title: string, settings: Settings) {
   if (!(bpm > 0)) wrong("Set bpm to a positive tempo, such as 90.");
   const beats = (meter[0] * 4) / meter[1];
   const width = (n: number) => {
+    if (!Number.isInteger(n) && n >= 1 && n < bars + 1)
+      wrong("Bar " + n + " is not a whole bar. Try " + Math.floor(n) + ". Inside a bar, place notes with .at().");
     if (!Number.isInteger(n) || n < 1 || n > bars)
       wrong(
         "Bar " +
@@ -151,7 +154,7 @@ export function song(title: string, settings: Settings) {
       });
       function place(start: number) {
         function play(rows: Phrase, v: Variation, phrase: boolean) {
-          const at = line();
+          const [at = 0, ...calls] = lines();
           const rand = random([seed, name, start].join("/"));
           const human = v.humanize;
           for (const key of Object.keys(v.change ?? {})) {
@@ -189,6 +192,7 @@ export function song(title: string, settings: Settings) {
                 bar: 1 + Math.floor(t / beats),
                 offset: t % beats,
                 row: phrase ? i + 1 : 0,
+                ...(calls.length ? { calls } : {}),
               },
             });
           });
@@ -265,7 +269,7 @@ export function performance(settings: Timing) {
           width = (4 * n) / d;
         }
         positions.push({
-          line: line(),
+          line: lines()[0] ?? 0,
           bar: bar + Math.floor((beat - start) / width),
           offset: (beat - start) % width,
           row: 0,

@@ -43,7 +43,7 @@ Both need a graphics card. They use pieces of their own in a temporary folder, a
 
 An installer holds the program, its libraries, the five songs already rendered, and a small FFmpeg.
 
-1. `just songs build-songs` renders [the songs](../songs) and packs every part without loss. It downloads the recordings they need and wants NumPy and FFmpeg.
+1. `just songs build-songs` renders [the five songs](../songs) that come with the app and packs every part without loss. It downloads the recordings they need and wants NumPy and FFmpeg.
 2. Get the `auto-ffmpeg-film` archives from the Auto Blood release into one folder.
 3. Lay it all out with [`engine/tools/stage`](../engine/tools/stage), and pack that folder with `just package` in the kit. [The kit's guide](https://github.com/tyrannyme/auto-blood/blob/main/docs/packaging.md) explains packing.
    - For Windows, [`engine/tools/windows-libs`](../engine/tools/windows-libs) makes the decoders on a Windows PC you reach over ssh, and the kit finishes the program there.

@@ -86,7 +86,7 @@ fn command(args: [str]) -> str needs { std.sys.Stdio, std.sys.Fs,std.sys.Env,std
     if args[0]=="convert" { return convert_score(args,c)? }
     let a = options(args)?
     if args[0]=="create" { return create_score(mut c,a)? }
-    if args[0]=="list" { return list_sounds(c,std.text.join(a.files," "),argument(a.get("limit","10"))?,argument(a.get("offset","0"))?)? }
+    if args[0]=="list" { return list_sounds(c,std.text.join(a.files," "),argument(a.get("limit","20"))?,argument(a.get("offset","0"))?)? }
     if args[0]=="compare" { return compare(mut c,a)? }
     if args[0]=="audition" { return audition(mut c,a)? }
     if args[0]=="samples" { return samples(mut c,a.files)? }

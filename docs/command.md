@@ -42,7 +42,9 @@ automusic samples list            # what is on this computer
 automusic samples fetch piano     # get some ahead of time
 ```
 
-`list` searches the built-in instruments and 125 extra ones, and says how big each download is and whether it’s here already. Some of the extra ones [don’t play right yet, or stay silent](sources.md#not-right-yet), and `list` says which.
+`list` searches the built-in instruments and the extra ones, and says how big each download is and whether it’s here already. Some of the extra ones are collections, and each instrument in them has a name of its own, such as `war-tuba/solo`. The plain name [plays one of them](sources.md#what-the-plain-names-play).
+
+`automusic instruments war-tuba/solo` shows the pitches it plays, the keys that change how it plays and the controllers you can turn.
 
 ## Settings
 

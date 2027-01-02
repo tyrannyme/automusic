@@ -155,7 +155,7 @@ fn audition(mut c: Catalog, a: Args) -> str
         let lib = prepare(p,banks(c,p)?)?
         let mix = mixdown(p,lib,options,true)?
         let id = versions.len()+1
-        versions.push(Version { piece:move p,file:"$id-$name",audio:move mix.audio })
+        versions.push(Version { piece:move p,file:"$id-${std.text.replace(name,"/","-")}",audio:move mix.audio })
     }
     let common = match_levels(mut versions)?
     let path = new_folder(label,a.get("out"))?

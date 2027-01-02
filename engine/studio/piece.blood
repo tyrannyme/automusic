@@ -86,11 +86,17 @@ fn automate(mut y: [f32], points: [Vec<f64>], controller: bool, offset: u64, ch:
 fn track(lib: Library, p: Piece, part: Part, offset: u64, n: u64) -> Vec<f32> needs { Fourier, std.tasks.Tasks } {
     // Keep only the attacks of notes that can still be heard at this window.
     let origin = offset
+    // The bank of an instrument that voices.blood plays, and what answers each note.
+    let mapped = lib.maps.len()
+    for i in 0..mapped { if lib.maps[i].name==part.instrument && !lib.maps[i].voices.is_empty() { mapped = i; break } }
+    let answers = if mapped<lib.maps.len() { cues(lib.sounds,lib.maps[mapped],p,part) } else { [] }
+    let moves = if answers.is_empty() { [] } else { knob_moves(p,part) }
+    let tail = if answers.is_empty() { 5.0 } else { longest_tail(lib,lib.maps[mapped],part,answers) }
     if offset!=0 && !soloist(part.instrument) {
         for note in part.notes {
             let on = seconds(p,note[0])
             let end = seconds(p,sustain(part.cc,note[0]+note[2]))
-            if (end+5.035)*RATE>=offset.to_f64() { origin = std.num.min(origin,frames(on)) }
+            if (end+tail+0.035)*RATE>=offset.to_f64() { origin = std.num.min(origin,frames(on)) }
         }
         if part.instrument=="solo-violin-legato" { origin = std.num.max(origin,2400u64)-2400 }
     }
@@ -109,7 +115,7 @@ fn track(lib: Library, p: Piece, part: Part, offset: u64, n: u64) -> Vec<f32> ne
         let note = part.notes[k]
         let on = seconds(p,note[0])
         let dur = (seconds(p,sustain(part.cc,note[0]+note[2]))-on).max(0.035)
-        if frames(on)>=offset+n || (on+dur+5.0)*RATE<offset.to_f64() { continue }
+        if frames(on)>=offset+n || (on+dur+tail)*RATE<offset.to_f64() { continue }
         let bend = -0.22
         let slide = -0.27
         if k>0 {
@@ -119,6 +125,13 @@ fn track(lib: Library, p: Piece, part: Part, offset: u64, n: u64) -> Vec<f32> ne
             if gap>= -0.02 && gap<0.045 { slide = (prev[1]-note[1]).clamp(-4.0,4.0) }
         }
         let start = 2*(frames(on)-origin)
+        if !answers.is_empty() {
+            let bare = (seconds(p,note[0]+note[2])-on).max(0.035)
+            let warm = if lib.maps[mapped].limiter.is_empty() { 0u64 } else { LIMITER_MEMORY }
+            let from = if offset>frames(on)+warm { offset-frames(on)-warm } else { 0u64 }
+            add_cues(mut raw_audio[start..],lib,lib.maps[mapped],part,note,answers[k],moves,on,dur,bare,from)
+            continue
+        }
         if electric(part.instrument) { electric_note(mut raw_audio[start..],lib.keys,part,k,dur,bend); continue }
         if part.instrument.starts_with("solo-vi") {
             let bank = key_bank(part.instrument)
@@ -158,6 +171,7 @@ fn track(lib: Library, p: Piece, part: Part, offset: u64, n: u64) -> Vec<f32> ne
             else { sampled(lib,part.instrument,note,dur,(raw_audio.len()-start)/2) }
         for i in 0..std.num.min(x.len(),raw_audio.len()-start) { raw_audio[start+i] += x[i] }
     }
+    if !answers.is_empty() && !lib.maps[mapped].limiter.is_empty() { limit(mut raw_audio,lib.maps[mapped].limiter) }
     let y = if offset==origin { move raw_audio } else { raw_audio[2*(offset-origin)..].to_vec() }
     if part.instrument.starts_with("concert-") {
         for i in 0..n {

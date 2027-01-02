@@ -159,6 +159,15 @@ fn make_take(path: str, p: Piece, c: Catalog, a: Args, m: Mix, move alerts: Vec<
         w.key("stems"); w.begin_array()
         for item in m.stems { w.str(item.name) }
         w.end_array()
+        // How loud each part is by itself, to set the gains by.
+        if !m.stems.is_empty() {
+            w.key("stem_lufs"); w.begin_object()
+            for item in m.stems {
+                let own = loudness(item.audio,m.channels)
+                if own>-100.0 { w.field_f64(item.name,rounded(own,1)) }
+            }
+            w.end_object()
+        }
         if m.held_back { w.field_str("note","Peaks kept the mix below ${display(m.target)} LUFS.") }
         if !m.stems.is_empty() {
             w.field_f64("stems_off_by",m.stems_off_by.to_f64())

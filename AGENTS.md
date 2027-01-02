@@ -8,11 +8,12 @@ Automusic is one program in [Blood](https://blood-lang.org): a window where a pe
 | --- | --- |
 | `engine/studio` | The music: songs, instruments, rooms, mixing, MIDI, remarks, the command and the MCP server |
 | `engine/window` | The window, the lights and the films |
+| [`engine/VOICES.md`](engine/VOICES.md) | How the player that follows SFZ maps is built, and how an instrument in a collection gets a name |
 | `engine/writing` | What a song can import, and the guide an agent reads |
 | `engine/recordings` | Which packs exist, and which file in each is which note |
 | `engine/tools` | What builds and lays out the program |
 | `engine/walk.py` and the `_check.py` files | The checks |
-| `songs` | The five songs that come with it, CC0 |
+| `songs` | The five songs that come with it, and the score of The Singing Lesson. All CC0 |
 
 ## Rules
 

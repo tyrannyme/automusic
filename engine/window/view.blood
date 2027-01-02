@@ -427,4 +427,4 @@ fn highlight(mut v: ui.View<auto.look.Do>,gap: f32,w: f32,h: f32,total: f64,star
 
 
 const EDIT_MENU: u32 = 66; const VIEW_MENU: u32 = 67; const SOUND_GROUP: u32 = 1000
-fn pretty(id:str) -> str { studio.display_instrument(id) }
+fn pretty(id:str) -> str { studio.short_instrument(id) }

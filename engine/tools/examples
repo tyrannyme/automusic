@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 app=${1:?Pass the built Automusic window}
 dest=${2:?Pass a fresh example directory}
 mkdir "$dest"
-cp ../songs/* "$dest/"
+cp ../songs/{air,crown-of-lead,kitchen-floor,last-one-on-the-shelf,powder-room}.ts ../songs/{LICENSE,VERSION} "$dest/"
 "$app" --prepare "$dest"/*.ts
 (
     cd "$dest"

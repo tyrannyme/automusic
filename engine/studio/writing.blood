@@ -1,7 +1,7 @@
 namespace studio
 
 @derive(std.Json)
-pub struct NoteOrigin { line: u64, bar: u64, offset: f64, row: u64 }
+pub struct NoteOrigin { line: u64, bar: u64, offset: f64, row: u64, calls: Vec<u64> = [] }
 
 @derive(std.Json)
 struct ScriptError { error: str }
@@ -11,6 +11,7 @@ fn writing_names(c: Catalog) -> Vec<str> needs { std.sys.Process,std.sys.Fs } fa
     let names = [inst.name.clone() for inst in c.instruments]
     let cfg = std.json.decode<Config>(read_text("$root/library.json")?) ?? fail Problem { message:"Restore library.json beside the music module." }
     for id in cfg.ids { names.push(id.clone()) }
+    for id in cfg.members { names.push(id.clone()) }
     names
 }
 

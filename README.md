@@ -20,7 +20,7 @@ It’s free and runs on your computer. [Bring your own agent](#connect-your-agen
 - **Leave a remark.** Click one note, mark a stretch of the song or pick a whole part. Your agent gets the notes along with your words, so it knows where “here” is.
 - **Hear it both ways.** The answer appears in the same window. **Before** and **After** play at the same loudness. Choose **Keep** or **Try again**.
 - **Change it by hand.** Edit the notes, parts, instruments, tempo, levels or room. Automusic saves as you go. Undo still works after you close the app and open it again.
-- **Pick an instrument.** The 113 built-in instruments include a concert grand, a string orchestra, guitars, drum kits and synths. Search [125 more](https://github.com/tyrannyme/instruments) with a word like “choir” or “celesta”.
+- **Pick an instrument.** The 113 built-in instruments include a concert grand, a string orchestra, guitars, drum kits and synths. Search [538 more](https://github.com/tyrannyme/instruments) with a word like “choir” or “celesta”.
 - **Make a film.** Each note is a strand of light. Export the lights and sound together as an MP4 at 60 frames a second, in 1080p or 4K.
 - **Work with files.** Each song is one TypeScript file. Import or export MIDI, or save the mix as WAV or MP3.
 

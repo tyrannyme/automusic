@@ -132,9 +132,15 @@ fn Player.vertices(mut t: Player, w: f32, h: f32) -> Vec<f32> {
 }
 
 fn symbol_for(s: str) -> auto.look.icon.Icon {
+    // In war-tuba/solo and vsco-2-ce/harp, the instrument's own name says more than its collection's.
+    let at = std.text.rfind(s,"/") ?? 0u64
+    if at>0 {
+        let own = symbol_for(s[at+1..])
+        if own.ink!=window.symbol.TIDE.ink { return own }
+    }
     if s.contains("tines") || s.contains("vibra") || s.contains("marimba") || s.contains("xylophone") || s.contains("glockenspiel") { return window.symbol.TINES }
     if s.contains("flute") || s.contains("bassoon") || s.contains("oboe") || s.contains("clarinet") || s.contains("piccolo") || s.contains("sax") || s.contains("recorder") { return window.symbol.WIND }
-    if s.contains("guitar") || s.contains("electric-bass") || s.contains("banjo") || s.contains("ukulele") { return window.symbol.GUITAR }
+    if s.contains("guitar") || s.contains("electric-bass") || s.contains("banjo") || s.contains("ukulele") || s.contains("sitar") || s.contains("zither") { return window.symbol.GUITAR }
     if s.contains("piano") || s.contains("harpsichord") || s.contains("organ") || s.contains("keys") { return window.symbol.PIANO }
     if s.contains("pad") { return window.symbol.PAD }
     if s.contains("horn") { return window.symbol.HORN }

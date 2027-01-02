@@ -31,8 +31,6 @@ Their packs also hold a `CREDITS` file, and a `manifest.json` that names the ori
 
 Use the name in the first column as the instrument, for example `song.part("Keys", "amber-tines")`. Who made each recording and where it came from stand in its pack.
 
-More are still being uploaded. If you pick an instrument whose recordings aren't online yet, Automusic says so.
-
 | Instrument | Recording | Maker | Licence |
 | --- | --- | --- | --- |
 | 272-merry-orks | 272 Merry Orks | Karoryfer Samples | CC0-1.0 |
@@ -124,6 +122,8 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | libre-sample-pack | The Libre Sample Pack · One-Shots | TeaBoi, Lifeline, Klassic, DJ_PIXEL, unikub and Pixus | CC0-1.0 |
 | meatbass | Meatbass | Karoryfer Samples | CC0-1.0 |
 | meta-nylon-guitar | Meta Nylon Guitar | Meta Creative Audio | CC0-1.0 |
+| meta-piano | Meta Piano | Meta Creative Audio | CC0-1.0 |
+| meta-steel-guitar | Meta Steel Guitar | Meta Creative Audio | CC0-1.0 |
 | mustel | Mustel Celesta | Neil Bickford, Patrick Gardner, Grant Huang and Samuel Neubuerger | CC0-1.0 |
 | osiris-piano | Osiris Piano | Karoryfer Samples and Versilian Studios | CC0-1.0 |
 | panflute | Bamboo Pan Flute | SamsterBirdies | CC0-1.0 |
@@ -145,80 +145,81 @@ More are still being uploaded. If you pick an instrument whose recordings aren't
 | storm-arwen | Storm Arwen | Tsorthan Grove | CC0-1.0 |
 | string-cyborgs | String Cyborgs | Karoryfer Samples | CC0-1.0 |
 | swagbass | Swagbass | Karoryfer Samples | CC0-1.0 |
+| swirly-drums | Swirly Drums | Karoryfer Samples | CC0-1.0 |
+| the-hat-with-the-phat | The Hat With The Phat | Karoryfer Samples | CC0-1.0 |
 | the-shop | The Shop · Fridge Drone | LEGIT Audio | CC0-1.0 |
+| unruly-drums | Unruly Drums | Karoryfer Samples | CC0-1.0 |
+| vcsl | Versilian Community Sample Library · Selected instruments | Versilian Studios and VCSL contributors | CC0-1.0 |
+| virtuosity-drums | Virtuosity Drums | Versilian Studios and Karoryfer Samples | CC0-1.0 |
 | voice-oohs | Voice Oohs · Three Takes | Simone Piervergili | CC0-1.0 |
+| vsco-2-ce | VS Chamber Orchestra 2 · Community Edition | Versilian Studios (Sam Gossner) and Ivy Audio (Simon Dalzell), sample editing by Elan Hickler | CC0-1.0 |
 | war-tuba | War Tuba | Karoryfer Samples | CC0-1.0 |
 | weresax | Weresax | Karoryfer Samples | CC0-1.0 |
 | window-rain | Rain on a Window | alxl | CC0-1.0 |
 | xsxb | XSXB · Voice and Guzheng | sparklecatta-lang and Pufermufin | CC0-1.0 |
 | zamenhof-error | Zamenhof Stickmusterstuch Error | Ludwik Zamenhof and Karoryfer Samples | CC0-1.0 |
 
-## Not right yet
+## What the plain names play
 
-38 of the extra instruments don't play the way their maps mean it, and of some
-collections only one instrument plays. `list` and `instruments` say so too, and
-so does every piece that uses one.
+Some extra instruments are collections. Their plain name plays one instrument,
+and `list NAME` shows the names of the others. `list` and `instruments` say
+which one it is, and so does every piece that uses it.
 
-8 more can't be played yet, because one piece would keep an ordinary computer
-busy for many minutes, or because some of their recordings can't be read. Their
-parts stay silent, and the rest of the piece plays.
+The instruments were compared with sfizz, a free player for SFZ maps. Two play
+differently on purpose: on `meta-nylon-guitar` and `meta-steel-guitar` each note
+sounds on one string, as their maker wrote it down, where sfizz plays it on
+several at once and a chord loses notes.
+
+In version 0.3.2, 39 plain names sound different from before, because they
+were played wrong: `272-merry-orks`, `aliexpress-erhu`, `bear-sax`,
+`big-little-bass`, `bigcat-cello`, `black-and-green-guitars`, `cowsynth`,
+`emilyguitar`, `fashionbass`, `freepats-fsbs-clean`, `freepats-fsbs-direct`,
+`freepats-fsbs-dist-1`, `freepats-fsbs-dist-2`, `freepats-fsbs-jazz`,
+`freepats-hang`, `freepats-recorder`, `freepats-synth-percussion`,
+`freepats-tubular-bells`, `freepats-world-percussion`, `gogodze-phu-vol-i`,
+`gogodze-phu-vol-ii`, `growlybass`, `horse-pulse`, `jsteel`, `meatbass`,
+`meta-nylon-guitar`, `meta-piano`, `meta-steel-guitar`, `pastabass`,
+`scarypiano`, `sh2`, `sneakybass`, `squidpipes`, `string-cyborgs`, `vcsl`,
+`virtuosity-drums`, `vsco-2-ce`, `war-tuba` and `weresax`.
+
+Eight made no sound before and play now: `big-rusty-drums`,
+`caveman-cosmonaut`, `drumbrute`, `frankensnare`, `osiris-piano`,
+`swirly-drums`, `the-hat-with-the-phat` and `unruly-drums`. The other 78 sound
+as they did.
 
 | Catalog ID | What to know |
 | --- | --- |
-| vsco-2-ce | Plays only the short bassoon notes of this collection. Automusic doesn't play this one right yet. |
-| meta-piano | Automusic doesn't play this one right yet. |
-| meta-nylon-guitar | Automusic doesn't play this one right yet. |
-| freepats-world-percussion | Automusic doesn't play this one right yet. |
-| freepats-synth-percussion | Automusic doesn't play this one right yet. |
-| osiris-piano | Automusic can't play this one yet, so it stays silent. |
-| big-little-bass | Plays only its plain plucked notes, not the soft ones. Automusic doesn't play this one right yet. |
-| black-and-blue-basses | Plays only one bass of this collection, the warm one plucked with the fingers. |
-| big-rusty-drums | Automusic can't play this one yet, so it stays silent. |
-| unruly-drums | Automusic can't play this one yet, so it stays silent. |
-| swirly-drums | Automusic can't play this one yet, so it stays silent. |
-| frankensnare | Automusic can't play this one yet, so it stays silent. |
-| sneakybass | Automusic doesn't play this one right yet. |
-| black-and-green-guitars | Plays only the green guitar of this collection, not the black one. Automusic doesn't play this one right yet. |
-| horse-pulse | Automusic doesn't play this one right yet. |
-| virtuosity-drums | Plays only the basic kit of this collection, not its separate microphones. Automusic doesn't play this one right yet. |
-| the-hat-with-the-phat | Automusic can't play this one yet, so it stays silent. |
-| caveman-cosmonaut | Automusic can't play this one yet, so it stays silent. |
-| squidpipes | Plays only the bagpipe of this collection, not the synths made from it. Automusic doesn't play this one right yet. |
-| gogodze-phu-vol-ii | Plays only the hi-hat of this kit. Automusic doesn't play this one right yet. |
-| gogodze-phu-vol-i | Plays only the Bobobo drums of this collection, not the cajon. Automusic doesn't play this one right yet. |
-| bear-sax | Plays only the solo sax of this collection, not the duo or the effects made from it. Automusic doesn't play this one right yet. |
-| war-tuba | Plays only the clicking valves of this tuba, not its notes. Automusic doesn't play this one right yet. |
-| meatbass | Plays only its bowed notes, not the plucked ones. Automusic doesn't play this one right yet. |
-| bigcat-cello | Plays only its bowed notes, not the plucked ones. Automusic doesn't play this one right yet. |
-| string-cyborgs | Plays only the Blackheart synth of this collection, not Ironface or Zinc. Automusic doesn't play this one right yet. |
-| weresax | Plays only the plain sax of this collection, not the synths made from it. Automusic doesn't play this one right yet. |
-| scarypiano | Automusic doesn't play this one right yet. |
-| shinyguitar | Plays only the sound of its pickup, not the microphone in front of it. |
-| pastabass | Plays only the twangy combination of this collection, not its four ways of playing by themselves. Automusic doesn't play this one right yet. |
-| growlybass | Plays only the "angry" sound of this collection. Automusic doesn't play this one right yet. |
-| swagbass | Plays only its plain sound, not the clean or shiny ones. |
-| fashionbass | Plays only its plain sound, not the cleaned-up, shifted or doubled ones. Automusic doesn't play this one right yet. |
-| emilyguitar | Plays only its single guitar, not the wide or doubled ones. Automusic doesn't play this one right yet. |
-| ergo-eub | Plays only its bowed notes, not the plucked ones. |
-| cowsynth | Plays only the "asthmatic organ" of this collection. Automusic doesn't play this one right yet. |
-| zamenhof-error | Plays only the first of its two sets of noises. |
-| 272-merry-orks | Plays only the "dialogue" growls of this collection, not the vocals or predrops. Automusic doesn't play this one right yet. |
-| smolken-double-bass | Plays only its bowed notes, not the plucked ones. |
-| freepats-hang | Automusic doesn't play this one right yet. |
-| freepats-tubular-bells | Automusic doesn't play this one right yet. |
-| freepats-fsbs-clean | Automusic doesn't play this one right yet. |
-| freepats-fsbs-jazz | Automusic doesn't play this one right yet. |
-| freepats-fsbs-direct | Automusic doesn't play this one right yet. |
-| freepats-fsbs-dist-1 | Automusic doesn't play this one right yet. |
-| freepats-fsbs-dist-2 | Automusic doesn't play this one right yet. |
-| freepats-recorder | Automusic doesn't play this one right yet. |
-| vcsl | Plays only the Baroque alto recorder of this collection. Automusic doesn't play this one right yet. |
-| legato-vocal | Plays only the plain notes of this collection, without its slides from note to note. |
-| producer-voices | Plays only the House phrases in A flat minor at 124 BPM, not the other phrases and shouts. |
-| xsxb | Plays only the guzheng of this collection, not the voice. |
-| sitar-and-strings | Plays only the trembling strings of this collection, not the plucked ones or the sitar. |
-| aliexpress-erhu | Automusic doesn't play this one right yet. |
-| sh2 | Automusic doesn't play this one right yet. |
-| spectmorph-voices | Plays only the bass singer on "ah", not the tenor, the soprano or other vowels. |
-| jsteel | Automusic doesn't play this one right yet. |
-| drumbrute | Automusic can't play this one yet, so it stays silent. |
+| vsco-2-ce | Plays only the short bassoon notes of this collection. Run list vsco-2-ce for its other instruments. |
+| osiris-piano | Plays only its natural sound, not the warm one. Run list osiris-piano for its other instruments. |
+| big-little-bass | Plays only its plain plucked notes, not the soft ones. Run list big-little-bass for its other instruments. |
+| black-and-blue-basses | Plays only one bass of this collection, the warm one plucked with the fingers. Run list black-and-blue-basses for its other instruments. |
+| swirly-drums | Plays only the basic kit of this collection, not the hand drums. Run list swirly-drums for its other instruments. |
+| black-and-green-guitars | Plays only the green guitar of this collection, not the black one. Run list black-and-green-guitars for its other instruments. |
+| virtuosity-drums | Plays only the basic kit of this collection, not its separate microphones. Run list virtuosity-drums for its other instruments. |
+| squidpipes | Plays only the bagpipe of this collection, not the synths made from it. Run list squidpipes for its other instruments. |
+| gogodze-phu-vol-ii | Plays only the hi-hat of this kit. Run list gogodze-phu-vol-ii for its other instruments. |
+| gogodze-phu-vol-i | Plays only the Bobobo drums of this collection, not the cajon. Run list gogodze-phu-vol-i for its other instruments. |
+| bear-sax | Plays only the solo sax of this collection, not the duo or the effects made from it. Run list bear-sax for its other instruments. |
+| war-tuba | Plays only one tuba, not two or three together or the synth made from them. Run list war-tuba for its other instruments. |
+| meatbass | Plays only its bowed notes, not the plucked ones. Run list meatbass for its other instruments. |
+| bigcat-cello | Plays only its bowed notes, not the plucked ones. Run list bigcat-cello for its other instruments. |
+| string-cyborgs | Plays only the Blackheart synth of this collection, not Ironface or Zinc. Run list string-cyborgs for its other instruments. |
+| weresax | Plays only the plain sax of this collection, not the synths made from it. Run list weresax for its other instruments. |
+| shinyguitar | Plays only the sound of its pickup, not the microphone in front of it. Run list shinyguitar for its other instruments. |
+| pastabass | Plays only the twangy combination of this collection, not its four ways of playing by themselves. Run list pastabass for its other instruments. |
+| growlybass | Plays only the "angry" sound of this collection. Run list growlybass for its other instruments. |
+| swagbass | Plays only its plain sound, not the clean or shiny ones. Run list swagbass for its other instruments. |
+| fashionbass | Plays only its plain sound, not the cleaned-up, shifted or doubled ones. Run list fashionbass for its other instruments. |
+| emilyguitar | Plays only its single guitar, not the wide or doubled ones. Run list emilyguitar for its other instruments. |
+| ergo-eub | Plays only its bowed notes, not the plucked ones. Run list ergo-eub for its other instruments. |
+| cowsynth | Plays only the "asthmatic organ" of this collection. Run list cowsynth for its other instruments. |
+| zamenhof-error | Plays only the first of its two sets of noises. Run list zamenhof-error for its other instruments. |
+| 272-merry-orks | Plays only the "dialogue" growls of this collection, not the vocals or predrops. Run list 272-merry-orks for its other instruments. |
+| smolken-double-bass | Plays only its bowed notes, not the plucked ones. Run list smolken-double-bass for its other instruments. |
+| vcsl | Plays only the Baroque alto recorder of this collection. Run list vcsl for its other instruments. |
+| legato-vocal | Plays only the plain notes of this collection, without its slides from note to note. Run list legato-vocal for its other instruments. |
+| producer-voices | Plays only the House phrases in A flat minor at 124 BPM, not the other phrases and shouts. Run list producer-voices for its other instruments. |
+| xsxb | Plays only the guzheng of this collection, not the voice. Run list xsxb for its other instruments. |
+| sitar-and-strings | Plays only the trembling strings of this collection, not the plucked ones or the sitar. Run list sitar-and-strings for its other instruments. |
+| spectmorph-voices | Plays only the bass singer on "ah", not the tenor, the soprano or other vowels. Run list spectmorph-voices for its other instruments. |
+| drumbrute | Plays only the kit with one sound for each drum, not every sound of the machine. Run list drumbrute for its other instruments. |

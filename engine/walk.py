@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import traceback
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 APP = Path(os.environ["AUTOMUSIC_WINDOW"]).resolve()
@@ -325,6 +326,8 @@ def level(frame, size):
 def menus(folder):
     """Press the menu button, then every row in turn, in both sizes, in a song and in the list."""
     pieces = shelf(folder, 3)
+    library = json.loads((ROOT / "library.json").read_text(encoding="utf-8"))
+    extra = len(library["ids"]) + len(library["members"])
     tasks = []
     for size in (LARGE, SMALL):
         for page, start in (("song", pieces / "00.json"), ("list", pieces)):
@@ -340,7 +343,7 @@ def menus(folder):
         "Open piece…": "file {here}/pieces/01.json\npause 8000\nsee Test 01",
         "Save score as…": "file {here}/$n-copy.json\npause 8000", "Export WAV…": "file {here}/$n.wav\npause 8000",
         "Export MIDI…": "file {here}/$n.mid\npause 8000",
-        "Title, tempo and length…": "see beats a minute", "Only some bars…": "see of 2", "Add part…": "see Find an instrument, or one of 125 extra ones\ntype celesta\nwait 60\nsee Mustel Celesta", "Choose take B…": "file {here}/pieces/02.json\npause 8000",
+        "Title, tempo and length…": "see beats a minute", "Only some bars…": "see of 2", "Add part…": "see Find an instrument, or one of $extra extra ones\ntype celesta\nwait 60\nsee Mustel Celesta", "Choose take B…": "file {here}/pieces/02.json\npause 8000",
     }
     made = {"Save score as…": "-copy.json", "Export WAV…": ".wav", "Export MIDI…": ".mid"}
 
@@ -352,7 +355,7 @@ def menus(folder):
         shutil.copy(folder / "projects.json", here)
         begin = here / "pieces" / start.name if page == "song" else here / "pieces"
         slide = f"size {size}\npause 8000\n{press(top)}wait 30\n{press(at)}wait 60\n"
-        run(here, begin, slide + expect.get(name, "").replace("$n", "made") + "\nclose")
+        run(here, begin, slide + expect.get(name, "").replace("$n", "made").replace("$extra", str(extra)) + "\nclose")
         if name in made:
             assert (here / f"made{made[name]}").stat().st_size > 20, name
         shutil.rmtree(here)
@@ -857,10 +860,14 @@ def recordings(folder):
 
     def silent():
         # An extra instrument that can't be played yet: nothing to download, its notes are there, the rest plays.
+        with zipfile.ZipFile(ROOT / "library.zip") as z:
+            quiet = [r for r in json.loads(z.read("catalog.json")) if r.get("silent")]
+        if not quiet:
+            return "no instrument that stays silent"
         bells = score("Bells")
-        kit = dict(instrument="osiris-piano", name="Grand", notes=[[i, 60 + i, 0.5, 80] for i in range(4)])
+        kit = dict(instrument=quiet[0]["id"], name="Grand", notes=[[i, quiet[0]["keys"][0][0], 0.5, 80] for i in range(4)])
         here, song, env = begin("silent", dict(bells, parts=[*bells["parts"], kit]))
-        said = "see Osiris Piano stays silent. Automusic can’t play it yet."
+        said = f"see {quiet[0]['title']} stays silent. Automusic can’t play it yet."
         run(here, song, f"size 1600 1000\npause 20000\n{said}\ngone Download the recordings?\nsee Grand\nshot {here}/silent.png\ntap OK\nwait 60\ngone stays silent\nkey M\nwait 60\nsee Grand\nclose", env=env)
         plain = here / "plain.json"
         plain.write_text(json.dumps(bells), encoding="utf-8")

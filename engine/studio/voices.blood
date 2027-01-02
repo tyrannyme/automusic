@@ -1,0 +1,730 @@
+namespace studio
+
+// The player that follows an SFZ map the way sfizz does. It plays the single
+// instruments of a collection, such as war-tuba/solo, and every plain name
+// that has a map in catalog.json. The other plain names keep the older player
+// in sfz.blood and samples.blood, so their songs sound the same.
+//
+// A map is a list of voices. Each note asks all of them, and the ones that
+// answer sound together. What they answer depends on the notes before, so a
+// whole part is read in order: see cues. voice_sound.blood makes the sound.
+//
+// VOICES.md says what it follows, what it doesn't, and where a new opcode goes.
+
+// Everything that a controller or an LFO can move has a place in one list of numbers. These are in
+// every map. A map adds what its own LFOs and envelopes need.
+const PLACES: [str;41] = ["pitch","volume","amplitude","pan","width","cutoff1","cutoff2","resonance1","resonance2",
+    "eq1_gain","eq2_gain","eq3_gain","eq1_freq","eq2_freq","eq3_freq","eq1_bw","eq2_bw","eq3_bw","offset","delay",
+    "ampeg_delay","ampeg_start","ampeg_attack","ampeg_hold","ampeg_decay","ampeg_sustain","ampeg_release",
+    "pitcheg_delay","pitcheg_start","pitcheg_attack","pitcheg_hold","pitcheg_decay","pitcheg_sustain","pitcheg_release",
+    "fileg_delay","fileg_start","fileg_attack","fileg_hold","fileg_decay","fileg_sustain","fileg_release"]
+const PITCH: u64 = 0
+const VOLUME: u64 = 1
+const AMPLITUDE: u64 = 2
+const PAN: u64 = 3
+const WIDTH: u64 = 4
+const CUTOFF: u64 = 5
+const RESONANCE: u64 = 7
+const EQ_GAIN: u64 = 9
+const EQ_FREQ: u64 = 12
+const EQ_WIDTH: u64 = 15
+const TARGETS: u64 = 18
+const OFFSET: u64 = 18
+const DELAY: u64 = 19
+const AMP_EG: u64 = 20
+const PITCH_EG: u64 = 27
+const FILTER_EG: u64 = 34
+
+// Controllers up to 127 are the part's. Those above say something about the note: see lean.
+const KNOBS: u64 = 512
+
+// How far a controller moves one setting when it stands at 127, and the curve it takes there.
+struct Turn { to: u64, cc: u64, by: f64 = 0.0, curve: u64 = 0 }
+// A voice answers while this controller stands from low to high.
+struct Gate { cc: u64, low: f64, high: f64 }
+// An LFO or an envelope that moves one target. Its depth can have controllers of its own.
+struct Link { from: u64, to: u64, depth: u64, by: f64 = 0.0, touch: f64 = 0.0 }
+// Where a Link comes from: the LFO of this number, or one of these.
+const FROM_PITCH_EG: u64 = 1000
+const FROM_FILTER_EG: u64 = 1001
+const FROM_PATH: u64 = 2000
+struct Wave { number: u64, shape: i64, freq: f64, phase: f64, delay: f64, fade: f64, places: [u64;4] }
+// A free envelope: egN_time0, egN_level0 and so on.
+struct Path { number: u64, hold: u64, times: Vec<f64>, levels: Vec<f64>, places: Vec<[u64;2]> }
+// Delay, start, attack, hold, decay, sustain and release, with the shapes of attack, decay and release.
+struct Envelope { base: [f64;7], shape: [f64;3], shaped: [bool;3], follows: bool }
+struct Sieve { kind: str, cutoff: f64, resonance: f64, track: f64, center: f64, touch: f64, chance: f64 }
+struct Bell { freq: f64, width: f64, gain: f64 }
+// The sound comes in, or goes out, while a controller or the strength moves from low to high.
+struct Fade { cc: u64, low: f64, high: f64, out: bool }
+
+struct MapVoice {
+    file: str
+    low: i64, high: i64, lovel: f64, hivel: f64, lorand: f64, hirand: f64
+    sequence: u64, position: u64, trigger: str, gates: Vec<Gate>, last: i64, down: i64, previous: i64
+    center: f64, keytrack: f64, cents: f64, pitch_chance: f64
+    mode: str, offset: f64, offset_chance: f64, last_frame: f64, start: f64, end: f64, delay: f64
+    amp: Envelope, pitch_eg: Envelope, filter_eg: Envelope
+    volume: f64, volume_chance: f64, amplitude: f64, tracking: f64, touch: Vec<[f64;2]>, fades: Vec<Fade>, fading: f64
+    pan: f64, width: f64
+    // 1, or the channel that a guitar keeps for one of its strings.
+    channel: i64
+    group: i64, off_by: i64, off_mode: str, off_time: f64, most: u64, same: u64, sets: Vec<u64>, pedal: u64
+    turns: Vec<Turn>, links: Vec<Link>, waves: Vec<Wave>, paths: Vec<Path>, sieves: Vec<Sieve>, bands: Vec<Bell>
+}
+// A voice that answers a note: the second in which it starts, and the one in which another note stops it.
+struct Cue { voice: u64, at: f64 = 0.0, until: f64 = 1.0e12 }
+// What sounds for one note, and what came before it: how far it is from the last key, whether another
+// key is down, and whether it is one of every second note.
+struct Answer { cues: Vec<Cue> = [], jump: f64 = 0.0, among: bool = false, second: bool = false }
+
+const NO_KEY: i64 = -999
+
+fn number(r: Map<str,str>, key: str, otherwise: f64) -> f64 {
+    std.num.parse_f64(r.get(key) ?? "") ?? otherwise
+}
+fn whole(r: Map<str,str>, key: str, otherwise: f64) -> i64 { number(r,key,otherwise).round_ties_even().to_i64() }
+fn key_number(r: Map<str,str>, name: str, otherwise: i64) -> i64 {
+    let text = r.get(name) ?? ""
+    if text=="" { return otherwise }
+    try { std.num.parse_f64(text)?.to_i64() } catch { _ => try { pitch(text)?.to_i64() } catch { _ => otherwise } }
+}
+
+fn digit(b: u8) -> bool { b>=48 && b<=57 }
+// Where the digits at the end of a name begin.
+fn digits_at(name: str) -> u64 {
+    let i = name.len()
+    while i>0 && digit(name.byte(i-1)) { i -= 1 }
+    i
+}
+// "lfo02_pitch" is ("lfo",2,"pitch"), and "volume" is ("",0,"volume").
+fn numbered(name: str) -> (str,u64,str) {
+    for start in ["lfo","eg","eq"] {
+        if !name.starts_with(start) { continue }
+        let i = start.len()
+        while i<name.len() && digit(name.byte(i)) { i += 1 }
+        if i==start.len() || i+1>=name.len() || name.byte(i)!=95 { continue }
+        return (start.clone(),std.num.parse_u64(name[start.len()..i]) ?? 0u64,name[i+1..].clone())
+    }
+    ("",0u64,name.clone())
+}
+
+// SFZ has grown several names for the same thing. This gives each setting one name:
+// "ampeg_attackcc100" is "ampeg_attack_oncc100", "tune_cc27" is "pitch_oncc27".
+fn tidy(raw: str) -> str {
+    let name = std.text.ascii_lower_str(raw)
+    if name.starts_with("set_") { return name }
+    let at = digits_at(name)
+    let tail = ""
+    if at<name.len() {
+        for mark in ["_oncc","_curvecc","_smoothcc","_stepcc","_cc"] {
+            if name[..at].ends_with(mark) {
+                tail = "${if mark=="_cc" { "_oncc" } else { mark }}${name[at..]}"
+                name = name[..at-mark.len()].clone()
+                break
+            }
+        }
+        if tail=="" && name[..at].ends_with("cc") {
+            for start in ["ampeg_","pitcheg_","fileg_","amplfo_","pitchlfo_","fillfo_","eq"] {
+                if name.starts_with(start) { tail = "_oncc${name[at..]}"; name = name[..at-2].clone(); break }
+            }
+        }
+    }
+    "${one_name(name)}$tail"
+}
+fn one_name(name: str) -> str {
+    for row in [["loopmode","loop_mode"],["loopstart","loop_start"],["loopend","loop_end"],["offby","off_by"],["offmode","off_mode"],
+        ["gain","volume"],["tune","pitch"],["gain_random","amp_random"],["filtype","fil1_type"],["cutoff","cutoff1"],["resonance","resonance1"],
+        ["cutoff_random","fil1_random"],["pitchlfo_depth","lfo90_pitch"],["amplfo_depth","lfo91_volume"],["fillfo_depth","lfo92_cutoff1"]] {
+        if name==row[0] { return row[1].clone() }
+    }
+    for row in [["pitchlfo_","lfo90_"],["amplfo_","lfo91_"],["fillfo_","lfo92_"],["fil_","fil1_"]] {
+        if name.starts_with(row[0]) { return "${row[1]}${name[row[0].len()..]}" }
+    }
+    let (kind,n,rest) = numbered(name)
+    if kind=="" || kind=="eq" { return name.clone() }
+    if rest=="cutoff" || rest=="resonance" { rest.push("1") }
+    for band in ["eq1","eq2","eq3"] {
+        for what in ["gain","freq","bw"] { if rest=="$band$what" { return "$kind${n}_${band}_$what" } }
+    }
+    "$kind${n}_$rest"
+}
+fn tidied(own: Map<str,str>) -> Map<str,str> {
+    let out = Map.new<str,str>()
+    for (k,v) in own.entries() { out.insert(tidy(k),v.clone()) }
+    out
+}
+
+// "hicc73" is 73, when `start` is "hicc".
+fn gate_number(key: str, start: str) -> Option<u64> {
+    if !key.starts_with(start) { return .None }
+    let n = std.num.parse_u64(key[start.len()..]) ?? KNOBS
+    if n<KNOBS { .Some(n) } else { .None }
+}
+// "amplitude_oncc73" is ("amplitude",73) for the mark "_oncc".
+fn controlled(key: str, mark: str) -> Option<(str,u64)> {
+    let at = digits_at(key)
+    if at==key.len() || !key[..at].ends_with(mark) { return .None }
+    let n = std.num.parse_u64(key[at..]) ?? KNOBS
+    if n<KNOBS { .Some((key[..at-mark.len()].clone(),n)) } else { .None }
+}
+
+fn place(mut places: Map<str,u64>, name: str) -> u64 {
+    if places.get_view(name) is .Some(at) { return at }
+    let at = places.len()
+    places.insert(name.clone(),at)
+    at
+}
+fn first_places() -> Map<str,u64> {
+    let out = Map.new<str,u64>()
+    for i in 0..PLACES.len() { out.insert(PLACES[i].clone(),i) }
+    out
+}
+fn target(name: str) -> Option<u64> {
+    for i in 0..TARGETS { if PLACES[i]==name { return .Some(i) } }
+    .None
+}
+// The place of a setting that this player lets a controller move. sfizz leaves the others alone too.
+fn movable(mut places: Map<str,u64>, name: str) -> Option<u64> {
+    for i in 0..PLACES.len() { if PLACES[i]==name { return .Some(i) } }
+    if name=="pitcheg_depth" || name=="fileg_depth" { return .Some(place(mut places,name)) }
+    let (kind,_,rest) = numbered(name)
+    if kind!="lfo" && kind!="eg" { return .None }
+    let own = if kind=="lfo" { listed(["freq","phase","delay","fade"],rest) } else { digits_at(rest)<rest.len() && (rest.starts_with("time") || rest.starts_with("level")) }
+    if own || target(rest) is .Some(_) { .Some(place(mut places,name)) } else { .None }
+}
+
+fn envelope_of(r: Map<str,str>, name: str, release: f64) -> Envelope {
+    let base = [0.0f64;7]; let shape = [0.0f64;3]; let shaped = [false;3]
+    for i in 0..7 { base[i] = number(r,"${name}_${["delay","start","attack","hold","decay","sustain","release"][i]}",[0.0f64,0.0,0.0,0.0,0.0,100.0,release][i]) }
+    for i in 0u64..3 {
+        let key = "${name}_${["attack","decay","release"][i]}_shape"
+        if r.contains(key) { shaped[i] = true; shape[i] = number(r,key,0.0).clamp(-100.0,100.0) }
+    }
+    Envelope { base,shape,shaped,follows:number(r,"${name}_dynamic",0.0)!=0.0 }
+}
+
+fn link(mut links: Vec<Link>, mut places: Map<str,u64>, from: u64, to: u64, name: str) -> u64 {
+    for i in 0..links.len() { if links[i].from==from && links[i].to==to { return i } }
+    links.push(Link { from,to,depth:place(mut places,name) })
+    links.len()-1
+}
+
+fn map_voice(file: str, r: Map<str,str>, shift: i64, mut places: Map<str,u64>) -> MapVoice {
+    let gates: Vec<Gate> = []; let turns: Vec<Turn> = []; let touch: Vec<[f64;2]> = [[0.0,0.0],[127.0,1.0]]
+    let links: Vec<Link> = []; let waves: Vec<Wave> = []; let paths: Vec<Path> = []; let sieves: Vec<Sieve> = []; let bands: Vec<Bell> = []
+    let fades: Vec<Fade> = []
+    let keys = r.keys()
+    keys.sort()
+    for key in keys {
+        let value = number(r,key,0.0)
+        if gate_number(key,"locc") is .Some(n) { gates.push(Gate { cc:n,low:value,high:number(r,"hicc$n",127.0) }); continue }
+        if gate_number(key,"hicc") is .Some(n) { if !r.contains("locc$n") { gates.push(Gate { cc:n,low:0.0,high:value }) }; continue }
+        if gate_number(key,"xfin_hicc") is .Some(n) { fades.push(Fade { cc:n,low:number(r,"xfin_locc$n",0.0),high:value,out:false }); continue }
+        if gate_number(key,"xfout_locc") is .Some(n) { fades.push(Fade { cc:n,low:value,high:number(r,"xfout_hicc$n",127.0),out:true }); continue }
+        if gate_number(key,"xfin_locc") is .Some(n) { if !r.contains("xfin_hicc$n") { fades.push(Fade { cc:n,low:value,high:0.0,out:false }) }; continue }
+        if gate_number(key,"xfout_hicc") is .Some(n) { if !r.contains("xfout_locc$n") { fades.push(Fade { cc:n,low:127.0,high:value,out:true }) }; continue }
+        if gate_number(key,"amp_velcurve_") is .Some(n) {
+            touch.retain { row => row[0]!=n.to_f64() }
+            touch.push([n.to_f64(),value])
+            continue
+        }
+        let name = key.clone()
+        for mark in ["_oncc","_curvecc"] {
+            if controlled(key,mark) is .Some(found) {
+                name = found.0.clone()
+                if movable(mut places,name) is .Some(to) {
+                    let i = turns.len()
+                    for j in 0..turns.len() { if turns[j].to==to && turns[j].cc==found.1 { i = j } }
+                    if i==turns.len() { turns.push(Turn { to,cc:found.1 }) }
+                    if mark=="_oncc" { turns[i].by = value } else { turns[i].curve = value.max(0.0).to_u64() }
+                }
+                break
+            }
+        }
+        let (kind,n,rest) = numbered(name)
+        if kind=="lfo" {
+            if !(waves.any { w => w.number==n }) {
+                let at = [place(mut places,"lfo${n}_freq"),place(mut places,"lfo${n}_phase"),place(mut places,"lfo${n}_delay"),place(mut places,"lfo${n}_fade")]
+                waves.push(Wave { number:n,shape:whole(r,"lfo${n}_wave",if n>=90 { 1.0 } else { 0.0 }),freq:number(r,"lfo${n}_freq",0.0),
+                    phase:number(r,"lfo${n}_phase",0.0),delay:number(r,"lfo${n}_delay",0.0),fade:number(r,"lfo${n}_fade",0.0),places:at })
+            }
+            if target(rest) is .Some(to) { let i = link(mut links,mut places,n,to,name); if name==key { links[i].by = value } }
+        } else if kind=="eg" {
+            if !(paths.any { e => e.number==n }) { paths.push(path_of(r,n,mut places)) }
+            if target(rest) is .Some(to) { let i = link(mut links,mut places,FROM_PATH+n,to,name); if name==key { links[i].by = value } }
+        }
+    }
+    // Strength and key crossfade the same way, as the controllers that carry them.
+    for row in [("vel",131u64,0.0f64),("key",133,shift.to_f64())] {
+        let (name,cc,up) = row
+        let at = [0.0f64,0.0,127.0,127.0]
+        let own = [false,false,false,false]
+        for i in 0..4 {
+            let key = "xf${["in_lo","in_hi","out_lo","out_hi"][i]}$name"
+            if r.contains(key) { own[i] = true; at[i] = (if cc==133 { key_number(r,key,0).to_f64() } else { number(r,key,0.0) })+up }
+        }
+        if own[0] || own[1] { fades.push(Fade { cc,low:at[0],high:at[1],out:false }) }
+        if own[2] || own[3] { fades.push(Fade { cc,low:at[2],high:at[3],out:true }) }
+    }
+    for row in [("pitcheg",FROM_PITCH_EG,PITCH),("fileg",FROM_FILTER_EG,CUTOFF)] {
+        if !(keys.any { k => k.starts_with("${row.0}_") }) { continue }
+        let i = link(mut links,mut places,row.1,row.2,"${row.0}_depth")
+        links[i].by = number(r,"${row.0}_depth",0.0)
+        links[i].touch = number(r,"${row.0}_vel2depth",0.0)
+    }
+    for n in [1u64,2] {
+        let used = links.any { l => l.to==CUTOFF+n-1 || l.to==RESONANCE+n-1 }
+        if !used && !(keys.any { k => k.starts_with("fil${n}_") || k.starts_with("cutoff$n") || k.starts_with("resonance$n") }) { continue }
+        while sieves.len()<n {
+            let i = sieves.len()+1
+            sieves.push(Sieve { kind:r.get("fil${i}_type") ?? "lpf_2p",cutoff:number(r,"cutoff$i",0.0),resonance:number(r,"resonance$i",1.0),
+                track:number(r,"fil${i}_keytrack",0.0),center:key_number(r,"fil${i}_keycenter",60).to_f64(),
+                touch:number(r,"fil${i}_veltrack",0.0),chance:number(r,"fil${i}_random",0.0) })
+        }
+    }
+    for n in [1u64,2,3] {
+        let used = links.any { l => l.to==EQ_GAIN+n-1 || l.to==EQ_FREQ+n-1 || l.to==EQ_WIDTH+n-1 }
+        if !used && !(keys.any { k => k.starts_with("eq${n}_") }) { continue }
+        while bands.len()<n {
+            let i = bands.len()+1
+            let freq = number(r,"eq${i}_freq",0.0)
+            bands.push(Bell { freq:if freq==0.0 { [50.0f64,500.0,5000.0][i-1] } else { freq },width:number(r,"eq${i}_bw",1.0),gain:number(r,"eq${i}_gain",0.0) })
+        }
+    }
+    touch.sort_by { a,b => if a[0]<b[0] { .Less } else if a[0]>b[0] { .Greater } else { .Equal } }
+    let curved = touch.len()>2 || touch[0][1]!=0.0 || touch[1][1]!=1.0
+    let trigger = r.get("trigger") ?? "attack"
+    MapVoice {
+        file:file.clone(),low:key_number(r,"lokey",0)+shift,high:key_number(r,"hikey",127)+shift,
+        lovel:number(r,"lovel",0.0),hivel:number(r,"hivel",127.0),lorand:number(r,"lorand",0.0),hirand:number(r,"hirand",1.0),
+        sequence:number(r,"seq_length",1.0).max(1.0).to_u64(),position:number(r,"seq_position",1.0).max(1.0).to_u64(),
+        trigger:trigger.clone(),gates:move gates,last:key_number(r,"sw_last",NO_KEY),down:key_number(r,"sw_down",NO_KEY),previous:key_number(r,"sw_previous",NO_KEY),
+        center:(key_number(r,"pitch_keycenter",60)+shift).to_f64(),keytrack:number(r,"pitch_keytrack",100.0),
+        cents:number(r,"pitch",0.0)+100.0*number(r,"transpose",0.0),pitch_chance:number(r,"pitch_random",0.0),
+        mode:if listed(["no_loop","one_shot","loop_continuous","loop_sustain"],r.get("loop_mode") ?? "") { r.get("loop_mode") ?? "" } else if trigger.starts_with("release") { "one_shot" } else { "" },
+        offset:number(r,"offset",0.0),offset_chance:number(r,"offset_random",0.0),
+        last_frame:number(r,"end",1.0e12),start:number(r,"loop_start",0.0),end:number(r,"loop_end",-1.0),delay:number(r,"delay",0.0),
+        amp:envelope_of(r,"ampeg",0.03),pitch_eg:envelope_of(r,"pitcheg",0.0),filter_eg:envelope_of(r,"fileg",0.0),
+        volume:number(r,"volume",0.0),volume_chance:number(r,"amp_random",0.0),amplitude:number(r,"amplitude",100.0),tracking:number(r,"amp_veltrack",100.0),
+        touch:if curved { move touch } else { [] },fades:move fades,fading:number(r,"rt_decay",0.0),
+        pan:number(r,"pan",0.0),width:number(r,"width",100.0),channel:whole(r,"lochan",1.0),
+        group:whole(r,"group",0.0),off_by:whole(r,"off_by",NO_KEY.to_f64()),
+        off_mode:if r.contains("off_time") { "time" } else { r.get("off_mode") ?? "fast" },off_time:number(r,"off_time",0.006),
+        most:number(r,"polyphony",0.0).max(0.0).to_u64(),same:number(r,"note_polyphony",0.0).max(0.0).to_u64(),sets:[],
+        pedal:number(r,"sustain_cc",64.0).max(0.0).to_u64(),
+        turns:move turns,links:move links,waves:move waves,paths:move paths,sieves:move sieves,bands:move bands
+    }
+}
+fn path_of(r: Map<str,str>, n: u64, mut places: Map<str,u64>) -> Path {
+    let count = 0u64
+    for key in r.keys_view() {
+        let name = if controlled(key,"_oncc") is .Some(found) { found.0.clone() } else { key.clone() }
+        for start in ["eg${n}_time","eg${n}_level"] {
+            if name.starts_with(start) { count = std.num.max(count,(std.num.parse_u64(name[start.len()..]) ?? 0u64)+1) }
+        }
+    }
+    let path = Path { number:n,hold:number(r,"eg${n}_sustain",0.0).max(0.0).to_u64(),times:[],levels:[],places:[] }
+    for i in 0..std.num.min(count,64u64) {
+        path.times.push(number(r,"eg${n}_time$i",0.0)); path.levels.push(number(r,"eg${n}_level$i",0.0))
+        path.places.push([place(mut places,"eg${n}_time$i"),place(mut places,"eg${n}_level$i")])
+    }
+    path
+}
+
+// Every level of a map hands its settings to the next: global, master, group, region.
+fn inherit(mut r: Map<str,str>, own: Map<str,str>) {
+    if own.get_view("key") is .Some(key) { for name in ["lokey","hikey","pitch_keycenter"] { r.insert(name.clone(),key.to_owned()) } }
+    for (k,v) in own.entries() { r.insert(k.clone(),v.clone()) }
+}
+
+// Maps come from computers that don't tell big letters from small ones.
+fn same_file(bank: Bank, name: str) -> Option<str> {
+    let whole = "${bank.name}/$name"
+    if bank.checksums.contains(whole) { return .Some(move whole) }
+    let small = std.text.ascii_lower_str(whole)
+    for known in bank.checksums.keys_view() { if std.text.ascii_lower_str(known)==small { return .Some(known.clone()) } }
+    .None
+}
+
+fn read_voices(mut bank: Bank, text: str, parent: str) fails { Problem } {
+    let control = Map.new<str,str>(); let global = Map.new<str,str>()
+    let master = Map.new<str,str>(); let group = Map.new<str,str>()
+    let first = NO_KEY
+    let files = Map.new<str,str>()
+    let places = first_places()
+    let curves = known_curves()
+    let next_curve = 7u64
+    // Polyphony counts for a group=, or for everything under the header that says it.
+    let limits = Map.new<str,u64>()
+    let sets = [0u64;3]; let count = 0u64
+    let loud = 1.0f64
+    let limiter = -1
+    for section in std.text.split(uncomment(text),"<") {
+        let header = std.text.splitn(section,">",2)
+        if header.len()!=2 { continue }
+        let own = tidied(opcodes(header[1]))
+        for key in own.keys_view() {
+            // Without its own, every map has a volume knob that stands at 100 of 127 and counts squared.
+            if key.ends_with("cc7") { loud = 1.6129 }
+        }
+        if key_number(own,"sw_default",NO_KEY)!=NO_KEY { first = key_number(own,"sw_default",NO_KEY) }
+        let level = 0u64
+        for i in 0u64..3 { if header[0]==["global","master","group"][i] { level = i+1 } }
+        if level>0 {
+            for i in level-1..3 { sets[i] = 0 }
+            let most = number(own,"polyphony",if level==3 { number(master,"polyphony",0.0) } else { 0.0 }).max(0.0).to_u64()
+            let named = level==3 && (own.contains("group") || master.contains("group"))
+            if most>0 && !named { count += 1; sets[level-1] = count; limits.insert("set $count",most) }
+        }
+        if header[0]=="control" { inherit(mut control,own) }
+        else if header[0]=="global" { global = move own; master = Map.new<str,str>(); group = Map.new<str,str>() }
+        else if header[0]=="master" { master = move own; group = Map.new<str,str>() }
+        else if header[0]=="group" { group = move own }
+        else if header[0]=="curve" {
+            let at = number(own,"curve_index",next_curve.to_f64()).max(0.0).to_u64()
+            curves.insert(at,curve_of(own))
+            next_curve = at+1
+        }
+        // The only effect that any map here asks for.
+        else if header[0]=="effect" && std.text.ascii_lower_str(own.get("type") ?? "")=="com.mda.limiter" { limiter = whole(own,"param_offset",-1.0) }
+        else if header[0]=="region" {
+            let r = Map.new<str,str>()
+            for level in [global.clone(),master.clone(),group.clone(),move own] { inherit(mut r,level) }
+            let sample = r.get("sample") ?? ""
+            if sample=="" || (r.get("end") ?? "")=="-1" { continue }
+            if !listed(["attack","first","legato","release","release_key"],r.get("trigger") ?? "attack") { continue }
+            // These wait for a knob to be turned, not for a note.
+            let keys = r.keys()
+            if (keys.any { k => k.starts_with("on_locc") || k.starts_with("on_hicc") || k.starts_with("start_locc") || k.starts_with("start_hicc") }) { continue }
+            let file = ""
+            if sample.starts_with("*") { file = made_name(sample,key_number(r,"pitch_keycenter",60)) }
+            else {
+                let name = archive_path(parent,std.text.replace("${control.get("default_path") ?? ""}$sample","\\","/"))?
+                if !files.contains(name) { files.insert(name.clone(),same_file(bank,name) ?? "") }
+                file = files.get(name) ?? ""
+            }
+            if file=="" { continue }
+            let voice = map_voice(file,r,whole(control,"note_offset",0.0)+12*whole(control,"octave_offset",0.0),mut places)
+            if file.starts_with("*") {
+                voice.mode = "loop_continuous"
+                if file=="*noise" { voice.keytrack = 0.0; voice.cents = 0.0; voice.offset_chance = 240000.0 }
+            }
+            if voice.group!=0 && voice.most>0 { limits.insert("group ${voice.group}",voice.most) }
+            for set in sets { if set>0 { voice.sets.push(set) } }
+            bank.voices.push(move voice)
+        }
+    }
+    if bank.voices.is_empty() { fail Problem { message:"Nothing plays in the map of ${bank.name}." } }
+    bank.switch = first
+    bank.knobs = Vec.filled(KNOBS,0.0f64)
+    bank.knobs[7] = 100.0; bank.knobs[10] = 64.0; bank.knobs[11] = 127.0
+    for key in control.keys() {
+        if gate_number(key,"set_cc") is .Some(n) { bank.knobs[n] = number(control,key,0.0) }
+        if gate_number(key,"set_hdcc") is .Some(n) { bank.knobs[n] = number(control,key,0.0)*127.0 }
+        if gate_number(key,"set_realcc") is .Some(n) { bank.knobs[n] = number(control,key,0.0)*127.0 }
+    }
+    // Threshold, level, attack, release and knee, which the map sets as five controllers in a row.
+    if limiter>=0 && limiter+5<=KNOBS.to_i64() { bank.limiter = [bank.knobs[limiter.to_u64()+i]/127.0 for i in 0u64..5] }
+    bank.places = places.len()
+    bank.curves = move curves
+    bank.limits = move limits
+    bank.loud = loud
+    bank.taps = sinc_taps()
+}
+
+// A curve has 128 points. What a map leaves out lies on the line between its neighbours.
+fn drawn(points: [[f64;2]]) -> Vec<f64> {
+    let out = Vec.filled(128,0.0f64)
+    for k in 1..points.len() {
+        let a = points[k-1]; let b = points[k]
+        for i in a[0].to_u64()..b[0].to_u64()+1 { if i<128 { out[i] = if b[0]>a[0] { a[1]+(b[1]-a[1])*(i.to_f64()-a[0])/(b[0]-a[0]) } else { b[1] } } }
+    }
+    out
+}
+fn curve_of(own: Map<str,str>) -> Vec<f64> {
+    let points: Vec<[f64;2]> = [[0.0,0.0],[127.0,1.0]]
+    for key in own.keys_view() {
+        if gate_number(key,"v") is .Some(n) && n<128 {
+            points.retain { row => row[0]!=n.to_f64() }
+            points.push([n.to_f64(),number(own,key,0.0)])
+        }
+    }
+    points.sort_by { a,b => if a[0]<b[0] { .Less } else if a[0]>b[0] { .Greater } else { .Equal } }
+    drawn(points)
+}
+fn known_curves() -> Map<u64,Vec<f64>> {
+    let out = Map.new<u64,Vec<f64>>()
+    out.insert(1,drawn([[0.0,-1.0],[127.0,1.0]])); out.insert(2,drawn([[0.0,1.0],[127.0,0.0]])); out.insert(3,drawn([[0.0,1.0],[127.0,-1.0]]))
+    let square = Vec.filled(128,0.0f64); let root = square.clone(); let fading = square.clone()
+    for i in 0u64..128 { let x = i.to_f64()/127.0; square[i] = x*x; root[i] = x.sqrt(); fading[i] = (1.0-x).sqrt() }
+    out.insert(4,move square); out.insert(5,move root); out.insert(6,move fading)
+    out
+}
+
+// Where the knobs of a map stand at a beat: as it sets them, or as the part
+// does. Volume, pan and expression of a part work on every instrument, so they aren't here.
+fn knobs_at(bank: Bank, part: Part, beat: f64) -> Vec<f64> {
+    let now = bank.knobs.clone()
+    for row in part.cc { if row[0]<=beat && a_knob(row[1]) { now[row[1].to_u64()] = row[2] } }
+    now
+}
+fn a_knob(cc: f64) -> bool { cc!=7.0 && cc!=10.0 && cc!=11.0 && cc>=0.0 && cc<128.0 }
+
+// The controllers above 127 tell about the note itself: strength, key, whether another key is down,
+// two random numbers, every second note, and the distance from the last key.
+fn lean(mut knobs: [f64], note: [f64], answer: Answer, take: u64) {
+    knobs[131] = note[3]; knobs[132] = 0.0; knobs[133] = note[1]; knobs[134] = if answer.among { 127.0 } else { 0.0 }
+    knobs[135] = chance(note,take,[1])*127.0; knobs[136] = (2.0*chance(note,take,[2])-1.0)*127.0
+    knobs[137] = if answer.second { 127.0 } else { 0.0 }
+    knobs[140] = answer.jump*127.0; knobs[141] = answer.jump.abs()*127.0
+}
+
+// The same note always draws the same recording. Another take of the part draws others.
+fn chance(note: [f64], take: u64, what: [u32]) -> f64 {
+    let words = [((note[0]*960.0).round_ties_even().to_u64()%4294967296).to_u32(),note[1].to_u32(),note[3].to_u32(),take.to_u32()].to_vec()
+    for w in what { words.push(w) }
+    let rng = Noise.seed(words)
+    rng.uniform()
+}
+fn draw(note: [f64], take: u64) -> f64 { chance(note,take,[]) }
+
+// Two guitars have a map for each string: channel 1 puts every pitch on the string where it's usually
+// played, and the channels above it have one string each. A string is a group, and a new note on it cuts
+// the one before. So notes that start together, or one right after the other in a strum, get their strings
+// together. They stay on channel 1 as long as each has a string of its own there and no note is held on it.
+// Otherwise the highest note takes the thinnest free string, and so on down, as a player would.
+fn string_of(bank: Bank, channel: i64, key: i64) -> i64 {
+    for v in bank.voices { if v.channel==channel && key>=v.low && key<=v.high { return v.group } }
+    NO_KEY
+}
+fn choose_strings(bank: Bank, part: Part, order: [u64], on: [f64], bare: [f64]) -> Vec<i64> {
+    let top = 1i64
+    for v in bank.voices { top = std.num.max(top,v.channel) }
+    let out = Vec.filled(order.len(),1i64)
+    if top==1 { return out }
+    let keys = [note[1].to_i64() for note in part.notes]
+    let place = 0u64
+    while place<order.len() {
+        let chord: Vec<u64> = [order[place]]
+        while place+chord.len()<order.len() && chord.len()<6 {
+            let next = order[place+chord.len()]
+            if on[next]-on[chord[chord.len()-1]]>0.08 || (chord.any { c => keys[c]==keys[next] || bare[c]<=on[next]+0.000001 }) { break }
+            chord.push(next)
+        }
+        // A string that holds another key. The same key again is a new stroke on its string.
+        let busy: Vec<i64> = [string_of(bank,out[i],keys[i]) for i in order[..place] if bare[i]>on[chord[0]]+0.000001 && !(chord.any { c => keys[c]==keys[i] })]
+        let usual = [string_of(bank,1,keys[c]) for c in chord]
+        let free = true
+        for i in 0..usual.len() {
+            if (busy.any { s => s==usual[i] }) { free = false }
+            for k in 0..i { if usual[k]==usual[i] { free = false } }
+        }
+        if !free {
+            let down = chord.clone()
+            down.sort_by { a,b => keys[b].cmp(keys[a]) }
+            for c in down {
+                for k in 0..top-1 {
+                    let s = string_of(bank,top-k,keys[c])
+                    if s==NO_KEY || (busy.any { b => b==s }) { continue }
+                    out[c] = top-k; busy.push(s)
+                    break
+                }
+            }
+        }
+        place += chord.len()
+    }
+    out
+}
+
+/// The voices that answer each note of a part. What they stop depends on how long the recordings are,
+/// so that is only right once `sounds` has them.
+fn cues(sounds: Map<str,Recording>, bank: Bank, p: Piece, part: Part) -> Vec<Answer> {
+    let n = part.notes.len()
+    let on = [seconds(p,note[0]) for note in part.notes]
+    let off = [seconds(p,sustain(part.cc,note[0]+note[2])) for note in part.notes]
+    let bare = [seconds(p,note[0]+note[2]) for note in part.notes]
+    let order = [i for i in 0..n]
+    order.sort_by { a,b => if on[a]<on[b] { .Less } else if on[a]>on[b] { .Greater } else { a.cmp(b) } }
+    let switches = [v.last for v in bank.voices if v.last!=NO_KEY]
+    let switch = bank.switch
+    let turns = Vec.filled(bank.voices.len(),0u64)
+    let moved = part.cc.any { row => a_knob(row[1]) }
+    let channels = choose_strings(bank,part,order,on,bare)
+    let out: Vec<Answer> = [Answer {} for i in 0..n]
+    // One that stays silent has no voices.
+    if bank.voices.is_empty() { return out }
+    let held: Vec<u64> = []
+    let previous = NO_KEY; let second = false
+    for place in 0..n {
+        let i = order[place]
+        let note = part.notes[i]; let key = note[1].to_i64()
+        held.retain { h => bare[h]>on[i]+0.000001 }
+        if switches.contains(key) { switch = key }
+        let down = [part.notes[h][1].to_i64() for h in held]
+        let alone = held.is_empty()
+        out[i].jump = if previous==NO_KEY { 0.0 } else { (key-previous).to_f64() }
+        out[i].among = !alone
+        out[i].second = second
+        second = !second
+        let knobs = knobs_at(bank,part,note[0])
+        lean(mut knobs,note,out[i],part.take)
+        let drawn = draw(note,part.take)
+        for j in 0..bank.voices.len() {
+            let v = bank.voices[j]
+            if v.channel!=channels[i] { continue }
+            if key<v.low || key>v.high { continue }
+            turns[j] += 1
+            if (turns[j]-1)%v.sequence+1!=v.position { continue }
+            if note[3]<v.lovel || note[3]>=v.hivel+1.0 || drawn<v.lorand || (drawn>=v.hirand && v.hirand<1.0) { continue }
+            if (v.last!=NO_KEY && v.last!=switch) || (v.trigger=="first" && !alone) || (v.trigger=="legato" && alone) { continue }
+            if (v.down!=NO_KEY && !down.contains(v.down)) || (v.previous!=NO_KEY && v.previous!=previous) { continue }
+            if (v.gates.any { g => knobs[g.cc]<g.low || knobs[g.cc]>=g.high+1.0 }) { continue }
+            if !moved && v.file!=SILENT && loudness_of(bank,v,note[3],knobs)<0.00001 { continue }
+            out[i].cues.push(Cue { voice:j,at:if v.trigger=="release_key" { bare[i] } else if v.trigger=="release" { off[i] } else { on[i] } })
+        }
+        previous = key
+        held.push(i)
+    }
+    stop_others(sounds,bank,part,on,off,mut out)
+    out
+}
+
+// A voice that other voices can stop, and the second in which it goes out by itself.
+struct Live { note: u64, cue: u64, end: f64 }
+
+// The voices of a part start one after another, and each one first makes room for itself. It stops the
+// voices that give way to its group, as a closed hi-hat stops an open one. Then it counts: a key, a
+// region, a group or a header may not have more voices at once than the map allows. The oldest goes,
+// with everything its note started.
+fn stop_others(sounds: Map<str,Recording>, bank: Bank, part: Part, on: [f64], off: [f64], mut out: [Answer]) {
+    // The first region of a group says how many voices a key may have.
+    let same = Map.new<i64,u64>()
+    for v in bank.voices { if !same.contains(v.group) { same.insert(v.group,v.same) } }
+    if !(bank.voices.any { v => v.off_by!=NO_KEY || v.same>0 || v.most>0 || !v.sets.is_empty() }) { return }
+    let starts: Vec<[u64;2]> = []
+    for i in 0..out.len() { for k in 0..out[i].cues.len() { starts.push([i,k]) } }
+    starts.sort_by { a,b =>
+        let x = out[a[0]].cues[a[1]].at; let y = out[b[0]].cues[b[1]].at
+        if x<y { .Less } else if x>y { .Greater } else if on[a[0]]<on[b[0]] { .Less } else if on[a[0]]>on[b[0]] { .Greater }
+            else if a[0]!=b[0] { a[0].cmp(b[0]) } else { a[1].cmp(b[1]) }
+    }
+    let strings = bank.voices.any { v => v.channel>1 }
+    let live: Vec<Live> = []
+    for s in starts {
+        let now = out[s[0]].cues[s[1]].at; let me = out[s[0]].cues[s[1]].voice
+        let v = bank.voices[me]; let note = part.notes[s[0]]
+        live.retain { o => o.end>now }
+        for o in live {
+            // A chord that no guitar could reach still keeps all its notes.
+            if strings && part.notes[o.note][1]!=note[1] && on[s[0]]-on[o.note]<=0.1 { continue }
+            if bank.voices[out[o.note].cues[o.cue].voice].off_by==v.group { out[o.note].cues[o.cue].until = now }
+        }
+        live.retain { o => out[o.note].cues[o.cue].until==1.0e12 }
+        let each = same.get(v.group) ?? 0u64
+        if each>0 {
+            let others = [o.note for o in live if bank.voices[out[o.note].cues[o.cue].voice].group==v.group && part.notes[o.note][1]==note[1]]
+            let count = others.len()
+            let softer = [i for i in others if part.notes[i][3]<=note[3]]
+            softer.sort_by { a,b => if part.notes[a][3]<part.notes[b][3] { .Less } else if part.notes[a][3]>part.notes[b][3] { .Greater } else { .Equal } }
+            for i in softer { if count>=each { stop_note(live,mut out,i,now); count -= 1 } }
+            live.retain { o => out[o.note].cues[o.cue].until==1.0e12 }
+        }
+        // First the region, then its group, then the headers above it.
+        for step in 0..v.sets.len()+2 {
+            let limit = if step==0 { v.most } else if step==1 { bank.limits.get("group ${v.group}") ?? 0u64 } else { bank.limits.get("set ${v.sets[v.sets.len()+1-step]}") ?? 0u64 }
+            if limit==0 { continue }
+            let others: Vec<u64> = []
+            for o in live {
+                let at = out[o.note].cues[o.cue].voice; let w = bank.voices[at]
+                if (if step==0 { at==me } else if step==1 { w.group==v.group } else { w.sets.contains(v.sets[v.sets.len()+1-step]) }) { others.push(o.note) }
+            }
+            if others.len()>=limit { stop_note(live,mut out,others[0],now) }
+            live.retain { o => out[o.note].cues[o.cue].until==1.0e12 }
+        }
+        let dur = (off[s[0]]-on[s[0]]).max(0.035)
+        let end = if sounds.get_view(as_recorded(v.file)) is .Some(sound) { now+lasting(bank,v,sound,note,dur) } else if v.file==SILENT { now+dur } else { 1.0e12 }
+        live.push(Live { note:s[0],cue:s[1],end })
+    }
+}
+// Stops everything that one note started so far.
+fn stop_note(live: [Live], mut out: [Answer], note: u64, now: f64) {
+    for o in live { if o.note==note && out[note].cues[o.cue].until==1.0e12 { out[note].cues[o.cue].until = now } }
+}
+
+test "a map hands its settings down and picks by switch, turn, chance and group" {
+    let text = "<control> default_path=S/ set_cc73=0 octave_offset=0 <global> sw_default=25 volume=3
+<master> ampeg_release=0.5 <group> sw_last=25 key=40
+<region> sample=a.wav hirand=0.5 amp_velcurve_64=1 <region> sample=b.wav lorand=0.5
+<region> sample=dark.wav amplitude_oncc73=100
+<group> sw_last=26 lokey=40 hikey=40 <region> sample=long.wav
+<master> key=42 <region> sample=Open.wav group=1 off_by=1 seq_length=2 seq_position=1 <region> sample=open2.wav group=1 off_by=1 seq_length=2 seq_position=2
+<group> trigger=first <region> sample=one.wav key=50 <region> sample=two.wav key=50 trigger=legato"
+    let bank = Bank { name:"kit",packs:[],regions:[] }
+    for name in ["a.wav","b.wav","dark.wav","long.wav","open.wav","open2.wav","one.wav","two.wav"] { bank.checksums.insert("kit/S/$name","") }
+    read_voices(mut bank,text,"")?
+    assert bank.voices.len()==8 && bank.voices[0].volume==3.0 && bank.voices[0].amp.base[6]==0.5 && bank.voices[4].amp.base[6]==0.03
+    assert bank.voices[0].center==40.0 && bank.voices[4].file=="kit/S/open.wav"
+    let part = Part { notes:[[0.0,40.0,1.0,100.0],[1.0,42.0,1.0,90.0],[2.0,42.0,1.0,90.0],[3.0,26.0,1.0,90.0],[3.5,40.0,1.0,90.0],[5.0,50.0,2.0,90.0],[6.0,50.0,2.0,90.0]] }
+    let p = Piece { format:1,parts:[part.clone()],length:8.0 }
+    let none = Map.new<str,Recording>()
+    let all = [[bank.voices[c.voice].file[6..].clone() for c in row.cues] for row in cues(none,bank,p,part)]
+    assert (all[0]==["a.wav"] || all[0]==["b.wav"]) && all[1]==["open.wav"] && all[2]==["open2.wav"] && all[3].is_empty() && all[4]==["long.wav"]
+    assert all[5]==["one.wav"] && all[6]==["two.wav"]
+    assert cues(none,bank,p,part)[1].cues[0].until==1.0
+    assert (loudness_of(bank,bank.voices[0],64.0,bank.knobs)-db(3.0)).abs()<0.000001
+    assert (loudness_of(bank,bank.voices[1],63.5,bank.knobs)-0.25*db(3.0)).abs()<0.000001
+    let drawn = [draw([n.to_f64(),40.0,1.0,90.0],1)<0.5 for n in 0..40]
+    assert drawn.any { a => a } && drawn.any { a => !a }
+}
+
+test "every spelling of a setting gets one name, and controllers follow their curves" {
+    assert tidy("ampeg_attackcc100")=="ampeg_attack_oncc100" && tidy("tune_cc27")=="pitch_oncc27" && tidy("gain")=="volume"
+    assert tidy("lfo02_cutoff_oncc3")=="lfo2_cutoff1_oncc3" && tidy("lfo01_eq2gain_oncc9")=="lfo1_eq2_gain_oncc9" && tidy("fil_type")=="fil1_type"
+    assert tidy("pitchlfo_depthcc105")=="lfo90_pitch_oncc105" && tidy("eg06_time1_oncc109")=="eg6_time1_oncc109" && tidy("locc64")=="locc64" && tidy("set_cc20")=="set_cc20"
+    let text = "<control> set_cc20=127 set_cc21=64 <curve> curve_index=9 v000=0 v063=1 v127=0
+<global> ampeg_dynamic=1 <region> sample=a.wav volume_oncc20=6 tune_cc21=127 tune_curvecc21=9 lfo01_pitch=5 lfo01_freq=4 cutoff2=900 group=3 polyphony=2
+<region> sample=a.wav key=70 sw_previous=50 note_polyphony=1 <region> sample=a.wav key=71 sw_down=24 sw_last=24 note_polyphony=1
+<region> sample=a.wav lokey=100 xfin_lovel=10 xfin_hivel=110 xfout_lokey=c7 xfout_hikey=104"
+    let bank = Bank { name:"kit",packs:[],regions:[] }
+    bank.checksums.insert("kit/a.wav","")
+    read_voices(mut bank,text,"")?
+    let v = bank.voices[0]
+    let sums = settle(bank,v,bank.knobs)
+    assert sums[VOLUME]==6.0 && sums[PITCH]>124.0 && sums[PITCH]<127.0 && v.sieves.len()==2 && v.links.len()==1 && v.links[0].by==5.0 && v.amp.follows
+    // Halfway between two strengths, and between two keys, is half the power.
+    let soft = bank.voices[3]; let knobs = bank.knobs.clone()
+    knobs[133] = 96.0
+    assert (strength(soft,60.0)-3600.0/16129.0*std.f64.sqrt(0.5)).abs()<0.000001 && level_of(bank,soft,settle(bank,soft,knobs),knobs)==1.0
+    knobs[133] = 100.0
+    assert (level_of(bank,soft,settle(bank,soft,knobs),knobs)-std.f64.sqrt(0.5)).abs()<0.000001
+    let part = Part { notes:[[0.0,60.0,1.0,100.0],[1.0,61.0,1.0,90.0],[2.0,62.0,1.0,90.0],[3.0,50.0,1.0,90.0],[4.0,70.0,1.0,90.0],[5.0,24.0,3.0,90.0],[6.0,71.0,1.0,90.0],[7.0,71.0,1.0,90.0]] }
+    let p = Piece { format:1,parts:[part.clone()],length:9.0 }
+    let none = Map.new<str,Recording>()
+    let all = cues(none,bank,p,part)
+    // Two voices a group: the third stops the first. One voice a key: the second stops the first.
+    assert all[0].cues[0].until==1.0 && all[1].jump==1.0 && all[1].second && !all[1].among
+    assert all[4].cues.any { c => c.voice==1 } && all[6].cues.any { c => c.voice==2 && c.until==3.5 } && !(all[0].cues.any { c => c.voice==1 })
+}
+
+test "a guitar puts each note of a chord on a string of its own" {
+    let text = "<global> off_mode=normal <master> lochan=1 hichan=1 <region> sample=g.wav lokey=55 hikey=59 group=4 off_by=4 <region> sample=b.wav lokey=60 hikey=63 group=5 off_by=5
+<region> sample=e.wav lokey=64 hikey=80 group=6 off_by=6 <master> lochan=2 hichan=2 <region> sample=g.wav lokey=55 hikey=73 group=4 off_by=4
+<master> lochan=3 hichan=3 <region> sample=b.wav lokey=59 hikey=77 group=5 off_by=5 <master> lochan=4 hichan=4 <region> sample=e.wav lokey=64 hikey=80 group=6 off_by=6"
+    let bank = Bank { name:"kit",packs:[],regions:[] }
+    for name in ["b.wav","e.wav","g.wav"] { bank.checksums.insert("kit/$name","") }
+    read_voices(mut bank,text,"")?
+    // Three notes that all belong on the high string, as a strum. Then one alone, twice. Then a chord that fits
+    // as it is, a note over it that finds no free string but its own, and the same key again.
+    assert cues(Map.new<str,Recording>(),bank,Piece { format:1,parts:[],length:2.0 },Part { notes:[[0.0,78.0,1.0,90.0],[0.0,80.0,1.0,90.0]] }).all { a => a.cues[0].until==1.0e12 }
+    let part = Part { notes:[[0.0,64.0,2.0,90.0],[0.04,67.0,2.0,90.0],[0.08,71.0,2.0,90.0],[3.0,71.0,1.0,90.0],[4.0,72.0,1.0,90.0],
+        [6.0,57.0,2.0,90.0],[6.0,60.0,2.0,90.0],[6.0,64.0,2.0,90.0],[6.5,76.0,1.0,90.0],[7.0,57.0,1.0,90.0]] }
+    let p = Piece { format:1,parts:[part.clone()],length:9.0 }
+    let all = cues(Map.new<str,Recording>(),bank,p,part)
+    for answer in all { assert answer.cues.len()==1 }
+    let strings = [bank.voices[answer.cues[0].voice].group for answer in all]
+    assert strings==[4,5,6,6,6,4,5,6,6,4]
+    // Nothing in the strum stops another note of it.
+    assert all[0].cues[0].until==3.0 && all[1].cues[0].until==3.0 && all[2].cues[0].until==1.5
+    assert all[7].cues[0].until==3.25 && all[6].cues[0].until==1.0e12
+}
